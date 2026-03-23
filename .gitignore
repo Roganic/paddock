@@ -1,0 +1,31 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+*.pyc
+
+# Node
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Runtime
+admin/run/
+runtime/projects/*/dispatch/*
+!runtime/projects/*/dispatch/.gitkeep
+runtime/projects/*/runs/*
+!runtime/projects/*/runs/.gitkeep
+!runtime/projects/*/runs/logs/
+!runtime/projects/*/runs/logs/.gitkeep
+runtime/projects/*/runs/logs/*
+!runtime/projects/*/runs/logs/.gitkeep
+runtime/projects/*/locks/*
+!runtime/projects/*/locks/.gitkeep
+runtime/projects/*/plans/*
+!runtime/projects/*/plans/.gitkeep
+
