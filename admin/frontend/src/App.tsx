@@ -231,6 +231,104 @@ function TabButton({ active, onClick, children }: { active: boolean; onClick: ()
   );
 }
 
+function GoalsPanel({ projectId, onSaved }: { projectId: string; onSaved: () => void }) {
+  const [goalsData, setGoalsData] = useState<{
+    goal: Goal | null;
+    milestone: Milestone | null;
+    phase: Phase | null;
+    all_goals: Goal[];
+    all_milestones: Milestone[];
+    all_phases: Phase[];
+  } | null>(null);
+  const [editing, setEditing] = useState(false);
+
+  useEffect(() => {
+    if (!projectId) return;
+    fetch(`${API_BASE}/api/v2/projects/${projectId}/goals`)
+      .then((r) => r.json())
+      .then((json) => setGoalsData(json))
+      .catch((err) => console.error(err));
+  }, [projectId]);
+
+  const saveGoals = async () => {
+    if (!projectId || !goalsData) return;
+    try {
+      await fetch(`${API_BASE}/api/v2/projects/${projectId}/goals`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          goal: goalsData.goal,
+          milestone: goalsData.milestone,
+          phase: goalsData.phase,
+        }),
+      });
+      setEditing(false);
+      onSaved();
+    } catch (e) {
+      alert("保存失败");
+    }
+  };
+
+  if (!goalsData) return <section className="panel">Loading goals…</section>;
+
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h2>目标管理</h2>
+        <div className="header-actions">
+          {editing ? (
+            <>
+              <button className="btn btn-primary btn-sm" onClick={saveGoals}>保存</button>
+              <button className="btn btn-secondary btn-sm" onClick={() => setEditing(false)}>取消</button>
+            </>
+          ) : (
+            <button className="btn btn-secondary btn-sm" onClick={() => setEditing(true)}>编辑</button>
+          )}
+        </div>
+      </div>
+      <div className="goals-container">
+        {editing ? (
+          <div className="goal-section">
+            <div className="form-group">
+              <label>当前目标</label>
+              <input
+                value={goalsData.goal?.title || ""}
+                onChange={(e) => setGoalsData({ ...goalsData, goal: { ...(goalsData.goal || { id: "goal-1" }), title: e.target.value } })}
+              />
+            </div>
+            <div className="form-group">
+              <label>当前里程碑</label>
+              <input
+                value={goalsData.milestone?.title || ""}
+                onChange={(e) => setGoalsData({ ...goalsData, milestone: { ...(goalsData.milestone || { id: "m-1", goal_id: goalsData.goal?.id || "" }), title: e.target.value } })}
+              />
+            </div>
+            <div className="form-group">
+              <label>当前阶段</label>
+              <input
+                value={goalsData.phase?.title || ""}
+                onChange={(e) => setGoalsData({ ...goalsData, phase: { ...(goalsData.phase || { id: "p-1", milestone_id: goalsData.milestone?.id || "" }), title: e.target.value } })}
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="goal-section">
+            <div className="goal-header">
+              <h3>{goalsData.goal?.title || "未设定目标"}</h3>
+            </div>
+            <div className="action-item">
+              <strong>里程碑：</strong>{goalsData.milestone?.title || "-"}
+            </div>
+            <div className="action-item">
+              <strong>阶段：</strong>{goalsData.phase?.title || "-"}
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function AgentConfigPanel({ onRefresh }: { onRefresh: () => void }) {
   const [agents, setAgents] = useState<AgentConfig[]>([]);
   const [workers, setWorkers] = useState<Worker[]>([]);
@@ -759,97 +857,6 @@ function App() {
     </section>
   );
 
-  const renderGoals = () => {
-    const [goalsData, setGoalsData] = useState<{ goal: Goal | null; milestone: Milestone | null; phase: Phase | null; all_goals: Goal[]; all_milestones: Milestone[]; all_phases: Phase[] } | null>(null);
-    const [editing, setEditing] = useState(false);
-
-    useEffect(() => {
-      if (!selectedProject) return;
-      fetch(`${API_BASE}/api/v2/projects/${selectedProject}/goals`)
-        .then((r) => r.json())
-        .then((json) => setGoalsData(json))
-        .catch((err) => console.error(err));
-    }, [selectedProject]);
-
-    const saveGoals = async () => {
-      if (!selectedProject || !goalsData) return;
-      try {
-        await fetch(`${API_BASE}/api/v2/projects/${selectedProject}/goals`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            goal: goalsData.goal,
-            milestone: goalsData.milestone,
-            phase: goalsData.phase,
-          }),
-        });
-        setEditing(false);
-        refreshData();
-      } catch (e) {
-        alert("保存失败");
-      }
-    };
-
-    if (!goalsData) return <section className="panel">Loading goals…</section>;
-
-    return (
-      <section className="panel">
-        <div className="panel-head">
-          <h2>目标管理</h2>
-          <div className="header-actions">
-            {editing ? (
-              <>
-                <button className="btn btn-primary btn-sm" onClick={saveGoals}>保存</button>
-                <button className="btn btn-secondary btn-sm" onClick={() => setEditing(false)}>取消</button>
-              </>
-            ) : (
-              <button className="btn btn-secondary btn-sm" onClick={() => setEditing(true)}>编辑</button>
-            )}
-          </div>
-        </div>
-        <div className="goals-container">
-          {editing ? (
-            <div className="goal-section">
-              <div className="form-group">
-                <label>当前目标</label>
-                <input
-                  value={goalsData.goal?.title || ""}
-                  onChange={(e) => setGoalsData({ ...goalsData, goal: { ...(goalsData.goal || { id: "goal-1" }), title: e.target.value } })}
-                />
-              </div>
-              <div className="form-group">
-                <label>当前里程碑</label>
-                <input
-                  value={goalsData.milestone?.title || ""}
-                  onChange={(e) => setGoalsData({ ...goalsData, milestone: { ...(goalsData.milestone || { id: "m-1", goal_id: goalsData.goal?.id || "" }), title: e.target.value } })}
-                />
-              </div>
-              <div className="form-group">
-                <label>当前阶段</label>
-                <input
-                  value={goalsData.phase?.title || ""}
-                  onChange={(e) => setGoalsData({ ...goalsData, phase: { ...(goalsData.phase || { id: "p-1", milestone_id: goalsData.milestone?.id || "" }), title: e.target.value } })}
-                />
-              </div>
-            </div>
-          ) : (
-            <div className="goal-section">
-              <div className="goal-header">
-                <h3>{goalsData.goal?.title || "未设定目标"}</h3>
-              </div>
-              <div className="action-item">
-                <strong>里程碑：</strong>{goalsData.milestone?.title || "-"}
-              </div>
-              <div className="action-item">
-                <strong>阶段：</strong>{goalsData.phase?.title || "-"}
-              </div>
-            </div>
-          )}
-        </div>
-      </section>
-    );
-  };
-
   return (
     <div className="admin-shell">
       <header className="hero">
@@ -894,7 +901,7 @@ function App() {
             {activeTab === "objectives" && renderObjectives()}
             {activeTab === "sessions" && renderSessions()}
             {activeTab === "agents" && <AgentConfigPanel onRefresh={refreshData} />}
-            {activeTab === "goals" && renderGoals()}
+            {activeTab === "goals" && <GoalsPanel projectId={selectedProject} onSaved={refreshData} />}
           </>
         )}
       </main>

@@ -5,6 +5,10 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
+      "/api/v2": {
+        target: "http://localhost:8100",
+        changeOrigin: true,
+      },
       "/api": {
         target: "http://localhost:8100",
         rewrite: (path) => path.replace(/^\/api/, ""),
