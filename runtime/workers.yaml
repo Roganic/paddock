@@ -1,0 +1,50 @@
+workers:
+- color: '#3b82f6'
+  description: 代码实现、功能开发
+  icon: 💻
+  id: developer
+  name: 开发者
+  strategy:
+    agent_priority:
+    - claudecode
+    - mccode
+    - kimicode
+    content_rules: []
+    fixed_agent: claudecode
+    mode: fixed
+- color: '#8b5cf6'
+  description: 规则研究、资料分析
+  icon: 🔬
+  id: researcher
+  name: 研究员
+  strategy:
+    agent_priority:
+    - codex
+    - kimicode
+    content_rules: []
+    fixed_agent: codex
+    mode: fixed
+- color: '#10b981'
+  description: 代码审查、合并整合
+  icon: 🔀
+  id: integrator
+  name: 整合者
+  strategy:
+    agent_priority:
+    - claudecode
+    - mccode
+    content_rules: []
+    fixed_agent: claudecode
+    mode: fixed
+- color: '#f59e0b'
+  description: 文档编写、Session 记录
+  icon: 📝
+  id: documenter
+  name: 文档员
+  strategy:
+    agent_priority:
+    - kimicode
+    - claudecode
+    content_rules: []
+    fixed_agent: kimicode
+    mode: fixed

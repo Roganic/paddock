@@ -1,0 +1,31 @@
+agents:
+- color: '#d97757'
+  command_template: claude --prompt-file {prompt_file} --working-dir {worktree}
+  description: Anthropic Claude Code CLI
+  enabled: true
+  env: {}
+  extra_args: {}
+  icon: 🧠
+  id: claude
+  name: Claude Code
+  type: claude
+- color: '#10a37f'
+  command_template: npx @openai/codex -a full-auto -q $(cat {prompt_file}) --cwd {worktree}
+  description: OpenAI Codex CLI
+  enabled: true
+  env: {}
+  extra_args: {}
+  icon: 🤖
+  id: codex
+  name: OpenAI Codex
+  type: codex
+- color: '#4f46e5'
+  command_template: kimi task --file {prompt_file} --cwd {worktree}
+  description: Kimi 智能助手 CLI
+  enabled: true
+  env: {}
+  extra_args: {}
+  icon: 🌙
+  id: kimi
+  name: Kimi CLI
+  type: kimi
