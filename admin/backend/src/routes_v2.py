@@ -109,6 +109,16 @@ async def update_goals(project_id: str, payload: dict[str, Any]) -> dict[str, An
 
 # ==================== Objectives ====================
 
+JSON_OBJECTIVE_FIELDS = ("acceptance_criteria", "path_scope", "depends_on", "context_refs", "session_budget")
+
+def _parse_objective_json_fields(obj: dict[str, Any]) -> None:
+    for field in JSON_OBJECTIVE_FIELDS:
+        if obj.get(field) and isinstance(obj[field], str):
+            try:
+                obj[field] = json.loads(obj[field])
+            except (json.JSONDecodeError, TypeError):
+                pass
+
 @router.get("/projects/{project_id}/objectives")
 async def list_objectives(
     project_id: str,
@@ -120,12 +130,7 @@ async def list_objectives(
 
     # Parse JSON fields for API response
     for obj in objectives:
-        for field in ("acceptance_criteria", "path_scope", "depends_on", "context_refs", "session_budget"):
-            if obj.get(field) and isinstance(obj[field], str):
-                try:
-                    obj[field] = json.loads(obj[field])
-                except (json.JSONDecodeError, TypeError):
-                    pass
+        _parse_objective_json_fields(obj)
 
     # Compute summary counts
     all_objs = db.list_objectives(project_id)
@@ -382,6 +387,8 @@ async def project_snapshot(project_id: str) -> dict[str, Any]:
     phase = db.get_active_phase(project_id)
 
     all_objectives = db.list_objectives(project_id)
+    for obj in all_objectives:
+        _parse_objective_json_fields(obj)
     obj_summary = {}
     for o in all_objectives:
         s = o.get("status", "unknown")

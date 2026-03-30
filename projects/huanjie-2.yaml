@@ -1,9 +1,9 @@
 slug: huanjie-2
 name: 幻界 2.0
-repo_root: /Users/roganic/Desktop/project/agent-workspace/magic/huanjie-2
-worktrees_root: /Users/roganic/Desktop/project/agent-workspace/magic/huanjie-2-worktrees
-runtime_root: /Users/roganic/Desktop/project/agent-workspace/magic/ForgeFlow/runtime/projects/huanjie-2
-project_meta_path: /Users/roganic/Desktop/project/agent-workspace/magic/huanjie-2/.forgeflow/project.yaml
+repo_root: ../幻界2.0
+worktrees_root: ../幻界2.0-worktrees
+runtime_root: runtime/projects/huanjie-2
+project_meta_path: ../幻界2.0/.forgeflow/project.yaml
 integrator_only_patterns:
   - docs/rules-core.md
   - docs/ai-architecture.md

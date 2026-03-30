@@ -47,5 +47,10 @@ admin/run/
 
 # Legacy V1 runtime artifacts (to be removed after migration)
 runtime/projects/*/dispatch/*
+!runtime/projects/*/dispatch/.gitkeep
 runtime/projects/*/plans/*
+!runtime/projects/*/plans/.gitkeep
 runtime/projects/*/runs/*
+!runtime/projects/*/runs/.gitkeep
+runtime/projects/*/locks/*
+!runtime/projects/*/locks/.gitkeep

@@ -620,27 +620,27 @@ function App() {
     if (!selectedProject) return;
     let cancelled = false;
 
-    const load = async () => {
+    const load = async (showLoading = false) => {
       try {
-        setLoading(true);
+        if (showLoading) setLoading(true);
         const res = await fetch(`${API_BASE}/api/v2/projects/${selectedProject}/snapshot`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = (await res.json()) as V2Snapshot;
         if (!cancelled) {
           setData(json);
           setError(null);
-          setLoading(false);
+          if (showLoading) setLoading(false);
         }
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : String(err));
-          setLoading(false);
+          if (showLoading) setLoading(false);
         }
       }
     };
 
-    load();
-    const timer = setInterval(load, 5000);
+    load(true);
+    const timer = setInterval(() => load(false), 5000);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -660,6 +660,39 @@ function App() {
         setError(String(err));
         setLoading(false);
       });
+  };
+
+  const [showAddProject, setShowAddProject] = useState(false);
+  const [newProject, setNewProject] = useState<{ id: string; name: string; repo_root: string; worktrees_root: string }>({
+    id: "", name: "", repo_root: "", worktrees_root: "",
+  });
+
+  const createProject = async () => {
+    if (!newProject.id || !newProject.name) return;
+    try {
+      const payload = {
+        ...newProject,
+        integrator_only_patterns: [],
+        max_parallel_sessions: 2,
+        session_defaults: { scope_level: "medium", max_commits_per_session: 5, max_minutes_per_session: 30 },
+        enabled: true,
+      };
+      await fetch(`${API_BASE}/api/v2/projects`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      setShowAddProject(false);
+      setNewProject({ id: "", name: "", repo_root: "", worktrees_root: "" });
+      // Refresh project list
+      const res = await fetch(`${API_BASE}/api/v2/projects`);
+      const json = await res.json();
+      const list = (json.projects || []) as Project[];
+      setProjects(list);
+      setSelectedProject(payload.id);
+    } catch (e) {
+      alert("创建项目失败");
+    }
   };
 
   const groupedObjectives = useMemo(() => {
@@ -876,6 +909,7 @@ function App() {
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
           </select>
+          <button className="btn btn-primary" onClick={() => setShowAddProject(true)}>+</button>
           <div className="hero-panel">
             <div className="hero-stat"><span>Objectives</span><strong>{data?.objectives.items.length ?? 0}</strong></div>
             <div className="hero-stat"><span>Sessions</span><strong>{data?.sessions.recent.length ?? 0}</strong></div>
@@ -913,6 +947,34 @@ function App() {
             <pre className="code-block" style={{ maxHeight: 500, overflow: "auto" }}>{sessionLog.log || "(无日志)"}</pre>
             <div className="modal-actions">
               <button className="btn btn-secondary" onClick={() => setSessionLog(null)}>关闭</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showAddProject && (
+        <div className="modal-overlay" onClick={() => setShowAddProject(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>新建项目</h3>
+            <div className="form-group">
+              <label>项目 ID</label>
+              <input value={newProject.id} onChange={(e) => setNewProject({ ...newProject, id: e.target.value })} placeholder="my-project" />
+            </div>
+            <div className="form-group">
+              <label>项目名称</label>
+              <input value={newProject.name} onChange={(e) => setNewProject({ ...newProject, name: e.target.value })} placeholder="My Project" />
+            </div>
+            <div className="form-group">
+              <label>仓库相对路径</label>
+              <input value={newProject.repo_root} onChange={(e) => setNewProject({ ...newProject, repo_root: e.target.value })} placeholder="../my-project" />
+            </div>
+            <div className="form-group">
+              <label>Worktree 相对路径</label>
+              <input value={newProject.worktrees_root} onChange={(e) => setNewProject({ ...newProject, worktrees_root: e.target.value })} placeholder="../my-project-worktrees" />
+            </div>
+            <div className="modal-actions">
+              <button className="btn btn-primary" onClick={createProject}>创建</button>
+              <button className="btn btn-secondary" onClick={() => setShowAddProject(false)}>取消</button>
             </div>
           </div>
         </div>
