@@ -129,7 +129,7 @@ def main() -> None:
         )
     except subprocess.TimeoutExpired:
         with log_path.open("ab") as handle:
-            handle.write(b"\n[forgeflow] coordinator timed out\n")
+            handle.write(b"\n[paddock] coordinator timed out\n")
         state = read_json(coordinator_state_path())
         state["status"] = "blocked"
         state["finished_at"] = now_iso()

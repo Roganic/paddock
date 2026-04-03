@@ -9,8 +9,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from forgeflow.db import ForgeFlowDB
-from forgeflow.utils import pid_alive
+from paddock.db import PaddockDB
+from paddock.utils import pid_alive
 
 
 class MockDB:
@@ -68,6 +68,18 @@ class MockDB:
 
     def get_latest_planner_run(self, project_id: str):
         return None
+
+    def get_active_goal(self, project_id: str):
+        return {"id": "g-1", "title": "Test Goal", "status": "active"}
+
+    def get_active_phase(self, project_id: str):
+        return {"id": "p-1", "title": "Test Phase", "status": "active", "milestone_id": "m-1"}
+
+    def list_goals(self, project_id: str):
+        return [{"id": "g-1", "status": "active"}]
+
+    def list_phase_checks(self, phase_id: str, project_id: str):
+        return []  # No checks by default in tests
 
 
 class TestSupervisorLogic(unittest.TestCase):

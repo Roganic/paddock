@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Initialize ForgeFlow V2 database with schema and seed data."""
+"""Initialize Paddock V2 database with schema and seed data."""
 from __future__ import annotations
 
 import argparse
 import sys
 from pathlib import Path
 
-# Add parent to path so we can import forgeflow package
+# Add parent to path so we can import paddock package
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from forgeflow.db import ForgeFlowDB
-from forgeflow.config import DB_PATH
+from paddock.db import PaddockDB
+from paddock.config import DB_PATH
 
 
-def seed_default_agents(db: ForgeFlowDB) -> None:
+def seed_default_agents(db: PaddockDB) -> None:
     """Insert default agent configurations."""
     agents = [
         {
@@ -44,7 +44,7 @@ def seed_default_agents(db: ForgeFlowDB) -> None:
     print(f"  Seeded {len(agents)} agents")
 
 
-def seed_default_workers(db: ForgeFlowDB) -> None:
+def seed_default_workers(db: PaddockDB) -> None:
     """Insert default worker configurations."""
     workers = [
         {
@@ -81,7 +81,7 @@ def seed_default_workers(db: ForgeFlowDB) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Initialize ForgeFlow V2 database.")
+    parser = argparse.ArgumentParser(description="Initialize Paddock V2 database.")
     parser.add_argument("--db", type=str, default=str(DB_PATH), help="Database file path")
     parser.add_argument("--seed", action="store_true", help="Insert default agent/worker seed data")
     parser.add_argument("--reset", action="store_true", help="Delete existing DB and recreate")
@@ -93,7 +93,7 @@ def main() -> None:
         db_path.unlink()
         print(f"Deleted existing database: {db_path}")
 
-    db = ForgeFlowDB(db_path)
+    db = PaddockDB(db_path)
     db.initialize()
     print(f"Database initialized: {db_path}")
 

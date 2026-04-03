@@ -1,10 +1,10 @@
 # Admin Backend
 
-ForgeFlow 的只读控制面 API。
+Paddock 的只读控制面 API。
 
 ## 目标
 
-- 只读暴露 ForgeFlow runtime、git worktree、运行状态、时间线
+- 只读暴露 Paddock runtime、git worktree、运行状态、时间线
 - 不污染项目 `app/backend`
 - 为 admin dashboard 提供统一数据入口
 

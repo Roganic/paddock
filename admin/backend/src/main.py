@@ -14,9 +14,9 @@ from fastapi.middleware.cors import CORSMiddleware
 ROOT = Path(__file__).resolve().parents[3]
 PROJECTS_DIR = ROOT / "projects"
 RUNTIME_DIR = ROOT / "runtime" / "projects"
-DEFAULT_PROJECT = os.environ.get("FORGEFLOW_PROJECT", "huanjie-2")
+DEFAULT_PROJECT = os.environ.get("PADDOCK_PROJECT") or ""
 
-app = FastAPI(title="ForgeFlow Admin", version="0.1.0")
+app = FastAPI(title="Paddock Admin", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5174", "http://127.0.0.1:5174", "http://127.0.0.1:4174"],

@@ -3,8 +3,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 RUNDIR="$ROOT/admin/run"
-BACKEND_SESSION="forgeflow-admin-backend"
-FRONTEND_SESSION="forgeflow-admin-frontend"
+BACKEND_SESSION="paddock-admin-backend"
+FRONTEND_SESSION="paddock-admin-frontend"
 
 if tmux has-session -t "$BACKEND_SESSION" 2>/dev/null; then
   echo "backend: running session=$BACKEND_SESSION log=$RUNDIR/backend.log"

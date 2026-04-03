@@ -33,7 +33,7 @@ class LoopStage:
 @dataclass
 class LoopConfig:
     """研发 Loop 完整配置"""
-    name: str = "ForgeFlow Standard Loop"
+    name: str = "Paddock Standard Loop"
     description: str = "标准研发流程"
     stages: list[LoopStage] = field(default_factory=list)
     # 全局配置
@@ -42,7 +42,7 @@ class LoopConfig:
 
 # 默认研发 Loop 配置
 DEFAULT_LOOP = LoopConfig(
-    name="ForgeFlow Standard Loop",
+    name="Paddock Standard Loop",
     description="标准多 Agent 协作研发流程",
     stages=[
         LoopStage(

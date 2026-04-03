@@ -33,7 +33,7 @@ from loop_config import (
     update_loop_stage,
 )
 
-app = FastAPI(title="ForgeFlow Admin V2", version="2.0.0")
+app = FastAPI(title="Paddock Admin V2", version="2.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5174", "http://127.0.0.1:5174", "http://127.0.0.1:4174"],

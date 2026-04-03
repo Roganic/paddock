@@ -1,5 +1,5 @@
 description: 标准多 Agent 协作研发流程
-name: ForgeFlow Standard Loop
+name: Paddock Standard Loop
 settings:
   auto_advance: false
   parallel_limit: 3

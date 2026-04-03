@@ -105,6 +105,36 @@ body {
   margin: 8px 0 0;
 }
 
+.hero select,
+.hero .project-select {
+  background: rgba(255, 255, 255, 0.18) !important;
+  color: white !important;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: var(--radius);
+  padding: 8px 32px 8px 12px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  color-scheme: dark;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath fill='rgba(255,255,255,0.8)' d='M5 7L0 2h10z'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 10px center !important;
+  outline: none;
+}
+.hero select:hover,
+.hero .project-select:hover {
+  background: rgba(255, 255, 255, 0.28) !important;
+  border-color: rgba(255, 255, 255, 0.7);
+}
+.hero select option,
+.hero .project-select option {
+  background: #1e293b;
+  color: white;
+}
+
 .hero-panel {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -382,6 +412,7 @@ body {
   border: 1px solid var(--border);
   box-shadow: var(--shadow-sm);
   transition: all 0.2s;
+  font-size: 14px;
 }
 
 .task-card:hover {
@@ -414,9 +445,13 @@ body {
 
 .task-card h3 {
   margin: 0 0 8px;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--text);
+}
+
+.task-card p.muted {
+  font-size: 13px;
 }
 
 .deps {
@@ -433,6 +468,13 @@ body {
   border-radius: 12px;
   margin: 8px 0 0;
   display: inline-block;
+}
+
+/* ==================== 总览布局 ==================== */
+.overview-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
 }
 
 /* ==================== 布局辅助 ==================== */
@@ -519,7 +561,9 @@ body {
 .timeline-title {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: nowrap;
 }
 
 .timeline-title strong {
@@ -907,6 +951,158 @@ body {
   resize: vertical;
   min-height: 50px;
   margin-bottom: 12px;
+}
+
+/* ==================== 目标管理树形视图 ==================== */
+.goals-empty {
+  color: var(--text-muted);
+  font-size: 14px;
+  padding: 32px;
+  text-align: center;
+}
+
+.goals-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.goals-goal-block {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.goals-milestone-block {
+  border-top: 1px solid var(--border);
+}
+
+.goals-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  transition: background 0.15s;
+}
+
+.goals-row:hover {
+  background: var(--bg-soft);
+}
+
+.goals-row-goal {
+  background: var(--primary-light);
+  font-weight: 600;
+}
+
+.goals-row-milestone {
+  background: var(--bg-elev);
+  padding-left: 28px;
+}
+
+.goals-row-phase {
+  padding-left: 52px;
+  background: var(--bg-soft);
+  font-size: 13px;
+}
+
+.goals-icon {
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.goals-title {
+  flex: 1;
+  cursor: default;
+}
+
+.goals-title-goal {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--primary-dark);
+}
+
+.goals-title-milestone {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.goals-title-phase {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.goals-title:hover {
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+
+.goals-inline-input {
+  flex: 1;
+  padding: 3px 8px;
+  border: 1px solid var(--primary);
+  border-radius: var(--radius-sm);
+  font-size: inherit;
+  font-weight: inherit;
+  outline: none;
+  background: white;
+}
+
+.goals-milestones {
+  display: flex;
+  flex-direction: column;
+}
+
+.goals-phases {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Markdown editor */
+.goals-md-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  background: var(--bg-soft);
+  border-radius: var(--radius-sm);
+}
+
+.goals-md-hint code {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-size: 11px;
+}
+
+.goals-md-error {
+  color: var(--danger);
+  background: var(--danger-light);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+
+.goals-md-editor {
+  width: 100%;
+  min-height: 400px;
+  padding: 16px;
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: 13px;
+  line-height: 1.7;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: #1e293b;
+  color: #e2e8f0;
+  resize: vertical;
+  outline: none;
+  tab-size: 2;
+}
+
+.goals-md-editor:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-light);
 }
 
 .actions-preview {
@@ -1497,4 +1693,216 @@ body {
 
 .mapping-list strong {
   color: var(--primary-dark);
+}
+
+/* ==================== 控制台面板 ==================== */
+.ctrl-section {
+  background: var(--bg-soft);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ctrl-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ctrl-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 10px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.ctrl-badge.running { background: var(--success-light); color: var(--success); }
+.ctrl-badge.stopped { background: var(--bg-elev); color: var(--text-muted); }
+.ctrl-badge.completed { background: var(--success-light); color: var(--success); }
+.ctrl-badge.failed { background: var(--danger-light); color: var(--danger); }
+
+/* ==================== Planner 状态卡片 ==================== */
+.planner-run-card {
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+}
+
+.planner-run-card.planner-run-running {
+  border-color: var(--primary);
+  background: var(--primary-light);
+}
+
+.planner-run-card.planner-run-completed {
+  border-color: var(--success);
+  background: var(--success-light);
+}
+
+.planner-run-card.planner-run-failed {
+  border-color: var(--danger);
+  background: var(--danger-light);
+}
+
+.planner-run-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.planner-run-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 10px;
+}
+
+.planner-run-badge.running { background: var(--primary); color: white; }
+.planner-run-badge.completed { background: var(--success); color: white; }
+.planner-run-badge.failed { background: var(--danger); color: white; }
+
+.planner-run-detail {
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.planner-run-error {
+  color: var(--danger);
+  margin-top: 4px;
+  word-break: break-all;
+}
+
+.planner-run-time {
+  color: var(--text-muted);
+  font-size: 11px;
+  margin-top: 4px;
+}
+
+/* ==================== 自定义项目选择器 ==================== */
+.proj-select {
+  position: relative;
+  min-width: 160px;
+}
+
+.proj-select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 14px;
+  background: rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: var(--radius);
+  color: white;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.proj-select-trigger:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.proj-select-arrow {
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+.proj-select-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 100%;
+  background: #1e293b;
+  border: 1px solid rgba(255,255,255,0.15);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  z-index: 100;
+  overflow: hidden;
+}
+
+.proj-select-item {
+  padding: 10px 16px;
+  color: rgba(255,255,255,0.85);
+  font-size: 14px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.proj-select-item:hover {
+  background: rgba(255,255,255,0.1);
+  color: white;
+}
+
+.proj-select-item.selected {
+  background: var(--primary);
+  color: white;
+  font-weight: 500;
+}
+
+/* ==================== 时间线增强 ==================== */
+.timeline-time {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: monospace;
+  flex-shrink: 0;
+}
+
+.timeline-detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.tl-tag {
+  font-size: 11px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 6px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.tl-warn {
+  background: var(--warning-light);
+  border-color: var(--warning);
+  color: var(--warning);
+}
+
+.timeline-dot.tl-session {
+  background: var(--primary);
+}
+.timeline-dot.tl-objective {
+  background: var(--success);
+}
+.timeline-dot.tl-plan {
+  background: var(--warning);
+}
+.timeline-dot.tl-planner {
+  background: var(--warning);
+}
+
+.kanban-column-alert {
+  border: 2px solid var(--danger);
+  background: var(--danger-light);
+}
+
+.kanban-column-alert .column-head h2 {
+  color: var(--danger);
 }

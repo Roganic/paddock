@@ -1,4 +1,4 @@
-# ForgeFlow V2 激进重构计划
+# Paddock V2 激进重构计划
 
 > 状态：设计阶段  
 > 基于分支：`feature/v2-sqlite-architecture` (commit `0b66d22`)  
@@ -23,8 +23,8 @@
 `projects/huanjie-2.yaml` 中写死了绝对路径：
 
 ```yaml
-repo_root: /Users/roganic/Desktop/project/agent-workspace/magic/huanjie-2
-worktrees_root: /Users/roganic/Desktop/project/agent-workspace/magic/huanjie-2-worktrees
+repo_root: /absolute/path/to/my-project
+worktrees_root: /absolute/path/to/my-project-worktrees
 ```
 
 这导致该分支在当前机器（`Documents/ObsidianVault/...`）上无法直接使用，也违背了"换台电脑从 GitHub 拉下来就能工作"的目标。
@@ -60,7 +60,7 @@ V2 前端头部写死"幻界 2.0"，没有：
 
 ### 2.1 总体目标
 
-将 ForgeFlow 从"YAML 文件驱动 + 硬编码 CLI 调用"升级为：
+将 Paddock 从"YAML 文件驱动 + 硬编码 CLI 调用"升级为：
 
 > **SQLite 单一事实来源 + Worker-Agent 动态映射 + 原生多项目 + 完全去耦合路径**
 
@@ -75,11 +75,11 @@ V2 前端头部写死"幻界 2.0"，没有：
    - 根据 Worker 的 `dispatch_strategy` 动态选择 Agent，渲染命令模板后执行
 
 3. **原生多项目支持**
-   - 废弃 `FORGEFLOW_PROJECT=huanjie-2` 环境变量切换模式
+   - 废弃 `PADDOCK_PROJECT=huanjie-2` 环境变量切换模式
    - Supervisor 同时轮询多个项目，各自独立调度
 
 4. **路径完全去耦合**
-   - `projects/*.yaml` 中只写相对路径（相对于 `FORGEFLOW_ROOT`）
+   - `projects/*.yaml` 中只写相对路径（相对于 `PADDOCK_ROOT`）
    - 换机器后只要保持目录相对位置不变，直接可用
 
 ---
@@ -234,7 +234,7 @@ def dispatch(task):
 将 `feature/v2-sqlite-architecture` 中 admin backend 的代码统一为**直接操作上述 SQLite 数据库**：
 
 - `GET /api/v2/projects` → 读 `projects` 表
-- `POST /api/v2/projects` → 创建项目，同时生成业务仓库的 `.forgeflow/project.yaml`
+- `POST /api/v2/projects` → 创建项目，同时生成业务仓库的 `.paddock/project.yaml`
 - `PUT /api/v2/projects/{id}` → 更新项目配置
 - `DELETE /api/v2/projects/{id}` → 删除项目配置（不删仓库）
 - `GET /api/v2/agents` / `workers` / `loop/stages` → 对应表 CRUD
@@ -247,7 +247,7 @@ def dispatch(task):
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│  ForgeFlow  ▼  [幻界 2.0]  +  [⚙️]  [🔄 刷新]  [🗑️ 清除缓存] │
+│  Paddock  ▼  [幻界 2.0]  +  [⚙️]  [🔄 刷新]  [🗑️ 清除缓存] │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -264,7 +264,7 @@ def dispatch(task):
 
 ### 4.1 100% 安全的部分
 
-- **Git 合并历史**：全部在业务项目仓库（`幻界2.0`）中，ForgeFlow 重构不影响
+- **Git 合并历史**：全部在业务项目仓库（`幻界2.0`）中，Paddock 重构不影响
 - **代码文件**：旧 `scripts/` 逻辑可作为参考备份
 
 ### 4.2 需要迁移的部分
@@ -302,7 +302,7 @@ def dispatch(task):
 
 ### Phase 1：Schema 与迁移脚本
 - [ ] 设计并固化 SQLite Schema
-- [ ] 实现 `forgeflow/db.py`（连接、初始化、基础 CRUD）
+- [ ] 实现 `paddock/db.py`（连接、初始化、基础 CRUD）
 - [ ] 实现 `scripts/migrate_v1_to_v2.py`
 - [ ] 在当前环境跑通迁移，验证数据完整性
 

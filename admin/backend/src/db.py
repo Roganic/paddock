@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Generator
 
 # 数据库文件路径
-DB_PATH = Path(__file__).resolve().parents[3] / "runtime" / "forgeflow.db"
+DB_PATH = Path(__file__).resolve().parents[3] / "runtime" / "paddock.db"
 
 
 def init_db() -> None:

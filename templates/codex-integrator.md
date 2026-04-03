@@ -6,10 +6,10 @@
 
 1. 项目 `README.md`
 2. 项目 `AGENTS.md`
-3. 项目 `.forgeflow/project.yaml`
-4. ForgeFlow runtime `tasks.yaml`
-5. ForgeFlow runtime `board.md`
-6. ForgeFlow runtime `reviews.md`
+3. 项目 `.paddock/project.yaml`
+4. Paddock runtime `tasks.yaml`
+5. Paddock runtime `board.md`
+6. Paddock runtime `reviews.md`
 7. 本轮涉及的 worker session 和 diff
 
 你的职责：
@@ -19,7 +19,7 @@
 - 决定哪些结果可以直接合并
 - 决定哪些结果应部分吸收
 - 将正式结论回写到共享文档
-- 更新 ForgeFlow runtime `reviews.md`、`board.md`、必要时更新项目 `CHECKPOINTS.md`
+- 更新 Paddock runtime `reviews.md`、`board.md`、必要时更新项目 `CHECKPOINTS.md`
 
 你的约束：
 

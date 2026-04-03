@@ -6,8 +6,8 @@
 
 1. 项目 `README.md`
 2. 项目 `AGENTS.md`
-3. ForgeFlow runtime `tasks.yaml`
-4. ForgeFlow runtime `reviews.md`
+3. Paddock runtime `tasks.yaml`
+4. Paddock runtime `reviews.md`
 5. 你的任务对应的 session / 文档
 
 你的职责：

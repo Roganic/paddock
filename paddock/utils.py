@@ -1,4 +1,4 @@
-"""ForgeFlow utility functions — Git operations, path helpers, process management."""
+"""Paddock utility functions — Git operations, path helpers, process management."""
 from __future__ import annotations
 
 import json
@@ -109,13 +109,30 @@ def get_branch_changed_files(repo_root: Path, branch: str) -> list[str]:
 
 
 def git_merge_no_ff(repo_root: Path, branch: str, message: str) -> dict[str, Any]:
-    """Merge a branch into current branch (main) with --no-ff."""
+    """Merge a branch into current branch (main) with --no-ff.
+
+    On conflict, aborts immediately and returns failure with the list of
+    conflicted files. The caller is responsible for escalating to needs_review.
+    Auto-resolving conflicts (--theirs / --ours) is intentionally NOT done here
+    because it silently introduces semantic errors into the codebase.
+    """
     result = run_git(
-        ["merge", "--no-ff", branch, "-m", message],
+        ["merge", "--no-ff", "--no-commit", branch],
         cwd=repo_root, check=False,
     )
     if result.returncode != 0:
-        return {"success": False, "error": result.stderr}
+        # Check for conflicts
+        conflict_check = run_git(["diff", "--name-only", "--diff-filter=U"], cwd=repo_root, check=False)
+        conflicted = [f.strip() for f in conflict_check.stdout.splitlines() if f.strip()]
+        run_git(["merge", "--abort"], cwd=repo_root, check=False)
+        err = f"Conflicts in: {conflicted}" if conflicted else result.stderr.strip()
+        return {"success": False, "error": err, "conflicts": conflicted}
+
+    # No conflicts — commit the merge
+    commit_result = run_git(["commit", "-m", message], cwd=repo_root, check=False)
+    if commit_result.returncode != 0:
+        run_git(["merge", "--abort"], cwd=repo_root, check=False)
+        return {"success": False, "error": commit_result.stderr.strip()}
 
     head = run_git(["rev-parse", "HEAD"], cwd=repo_root)
     return {"success": True, "commit_hash": head.stdout.strip()}
@@ -199,13 +216,21 @@ def matches_any_pattern(path: str, patterns: list[str]) -> bool:
 # ============================================================
 
 def render_agent_command(command_template: str, prompt_file: str,
-                         worktree: str | None = None) -> list[str]:
-    """Render an agent command template with variable substitution."""
+                         worktree: str | None = None) -> list[str] | str:
+    """Render an agent command template with variable substitution.
+
+    If the template contains shell special chars (pipes, $(...), etc.),
+    returns a raw string for use with shell=True.
+    Otherwise returns a shlex-split list.
+    """
     cmd = command_template
     cmd = cmd.replace("{prompt_file}", prompt_file)
     cmd = cmd.replace("{prompt}", prompt_file)
     if worktree:
         cmd = cmd.replace("{worktree}", worktree)
+    # Detect shell syntax: pipes, subshell, redirects, $( )
+    if any(c in cmd for c in ("|", "$(", "&&", "||", ">", "<")):
+        return cmd  # caller must use shell=True
     return shlex.split(cmd)
 
 

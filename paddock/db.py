@@ -1,7 +1,7 @@
 """
-ForgeFlow SQLite data layer.
+Paddock SQLite data layer.
 
-Single source of truth for all ForgeFlow state.
+Single source of truth for all Paddock state.
 Used by both scripts/ (supervisor, planner, dispatch) and admin/ (API).
 """
 from __future__ import annotations
@@ -260,8 +260,8 @@ CREATE INDEX IF NOT EXISTS idx_phases_project ON phases(project_id);
 # Connection management
 # ============================================================
 
-class ForgeFlowDB:
-    """Central database access for all ForgeFlow operations."""
+class PaddockDB:
+    """Central database access for all Paddock operations."""
 
     def __init__(self, db_path: str | Path | None = None):
         self._db_path = Path(db_path) if db_path else DB_PATH
@@ -313,9 +313,9 @@ class ForgeFlowDB:
                     enabled=excluded.enabled, updated_at=excluded.updated_at
             """, (
                 p["id"], p["name"], p["repo_root"], p["worktrees_root"],
-                _json_dumps(p.get("integrator_only_patterns")),
+                _json_dumps(_json_loads(p.get("integrator_only_patterns")) if isinstance(p.get("integrator_only_patterns"), str) else p.get("integrator_only_patterns")),
                 p.get("max_parallel_sessions", 2),
-                _json_dumps(p.get("session_defaults")),
+                _json_dumps(_json_loads(p.get("session_defaults")) if isinstance(p.get("session_defaults"), str) else p.get("session_defaults")),
                 1 if p.get("enabled", True) else 0,
                 now, now,
             ))
@@ -338,6 +338,21 @@ class ForgeFlowDB:
 
     def delete_project(self, project_id: str) -> bool:
         with self._connect() as conn:
+            # Cascade delete related data
+            conn.execute("DELETE FROM events WHERE project_id=?", (project_id,))
+            conn.execute("DELETE FROM planner_runs WHERE project_id=?", (project_id,))
+            # Delete sessions and checkpoints
+            session_ids = [r[0] for r in conn.execute(
+                "SELECT id FROM sessions WHERE project_id=?", (project_id,)
+            ).fetchall()]
+            for sid in session_ids:
+                conn.execute("DELETE FROM checkpoints WHERE session_id=?", (sid,))
+            conn.execute("DELETE FROM sessions WHERE project_id=?", (project_id,))
+            conn.execute("DELETE FROM objectives WHERE project_id=?", (project_id,))
+            # Delete goals hierarchy
+            conn.execute("DELETE FROM phases WHERE project_id=?", (project_id,))
+            conn.execute("DELETE FROM milestones WHERE project_id=?", (project_id,))
+            conn.execute("DELETE FROM goals WHERE project_id=?", (project_id,))
             cur = conn.execute("DELETE FROM projects WHERE id=?", (project_id,))
             conn.commit()
             return cur.rowcount > 0
@@ -434,6 +449,12 @@ class ForgeFlowDB:
         with self._connect() as conn:
             rows = conn.execute("SELECT * FROM workers ORDER BY id").fetchall()
             return self._dicts(rows)
+
+    def delete_worker(self, worker_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM workers WHERE id=?", (worker_id,))
+            conn.commit()
+            return cur.rowcount > 0
 
     # ============================================================
     # Goals / Milestones / Phases
@@ -546,6 +567,62 @@ class ForgeFlowDB:
                     (project_id,)
                 ).fetchall()
             return self._dicts(rows)
+
+    # ============================================================
+    # Phase Checks
+    # ============================================================
+
+    def upsert_phase_checks(self, phase_id: str, project_id: str, checks: list[dict[str, Any]]) -> None:
+        """Replace checks for a phase, but preserve any already-passed checks.
+
+        If existing checks have passed entries, we keep them and only replace
+        the non-passed ones. This prevents Planner from overwriting verified checks.
+        """
+        now = _now()
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT description, status FROM phase_checks WHERE phase_id=? AND project_id=?",
+                (phase_id, project_id)
+            ).fetchall()
+            passed_descriptions = {r[0] for r in existing if r[1] == "passed"}
+
+            # Only delete non-passed checks
+            if passed_descriptions:
+                conn.execute(
+                    "DELETE FROM phase_checks WHERE phase_id=? AND project_id=? AND status != 'passed'",
+                    (phase_id, project_id)
+                )
+            else:
+                conn.execute("DELETE FROM phase_checks WHERE phase_id=? AND project_id=?", (phase_id, project_id))
+
+            for c in checks:
+                # Skip if a passed check with same description already exists
+                if c["description"] in passed_descriptions:
+                    continue
+                conn.execute("""
+                    INSERT INTO phase_checks (phase_id, project_id, description, check_type,
+                        check_command, expected, status, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                """, (phase_id, project_id, c["description"], c["check_type"],
+                      c["check_command"], c.get("expected"), now, now))
+            conn.commit()
+
+    def list_phase_checks(self, phase_id: str, project_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM phase_checks WHERE phase_id=? AND project_id=? ORDER BY id",
+                (phase_id, project_id)
+            ).fetchall()
+            return self._dicts(rows)
+
+    def update_phase_check(self, check_id: int, status: str, output: str) -> None:
+        now = _now()
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE phase_checks SET status=?, last_run=?, last_output=?, updated_at=? WHERE id=?",
+                (status, now, output[:2000] if output else "", now, check_id)
+            )
+            conn.commit()
 
     # ============================================================
     # Objectives

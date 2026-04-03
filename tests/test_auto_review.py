@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from forgeflow.utils import all_files_in_scope, matches_any_pattern, path_conflict
+from paddock.utils import all_files_in_scope, matches_any_pattern, path_conflict
 
 
 class TestAutoReview(unittest.TestCase):
@@ -22,9 +22,9 @@ class TestAutoReview(unittest.TestCase):
         self.assertFalse(all_files_in_scope(["src/app.py", "tests/test.py"], scope))
 
     def test_matches_integrator_only(self) -> None:
-        patterns = ["README.md", "docs/rules-core.md", ".forgeflow/**"]
+        patterns = ["README.md", "docs/rules-core.md", ".paddock/**"]
         self.assertTrue(matches_any_pattern("README.md", patterns))
-        self.assertTrue(matches_any_pattern(".forgeflow/project.yaml", patterns))
+        self.assertTrue(matches_any_pattern(".paddock/project.yaml", patterns))
         self.assertFalse(matches_any_pattern("src/app.py", patterns))
 
 

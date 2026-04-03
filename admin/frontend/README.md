@@ -1,6 +1,6 @@
 # Admin Frontend
 
-ForgeFlow 的研发控制观察台。
+Paddock 的研发控制观察台。
 
 ## 快速启动
 
@@ -12,4 +12,4 @@ npm run dev
 
 默认通过 `/api` 代理到 `http://localhost:8100`。
 
-当前默认项目由 `FORGEFLOW_PROJECT` 环境变量决定。
+当前默认项目由 `PADDOCK_PROJECT` 环境变量决定。

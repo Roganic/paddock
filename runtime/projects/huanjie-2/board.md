@@ -1,8 +1,8 @@
 # Board
 
 Project: `幻界 2.0`
-Repo: `/Users/roganic/Documents/ObsidianVault/20-Projects/Incubating/幻界2.0`
-Runtime: `/Users/roganic/Documents/ObsidianVault/20-Projects/Incubating/ForgeFlow/runtime/projects/huanjie-2`
+Repo: `../huanjie-2`
+Runtime: `runtime/projects/huanjie-2`
 
 ## Current Round
 

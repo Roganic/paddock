@@ -1,4 +1,4 @@
-# ForgeFlow V2 开发规格书
+# Paddock V2 开发规格书
 
 > 状态：待开发
 > 基于：`main` 分支 (commit `0f5ef6b`)
@@ -11,7 +11,7 @@
 
 ### 1.1 当前痛点
 
-ForgeFlow V1 的执行模型是 **1 Task = 1 Agent 调用**。Coordinator 生成细粒度 task（如"创建文件 X"、"实现函数 Y"），每个 task 都要经历完整的调度周期：
+Paddock V1 的执行模型是 **1 Task = 1 Agent 调用**。Coordinator 生成细粒度 task（如"创建文件 X"、"实现函数 Y"），每个 task 都要经历完整的调度周期：
 
 ```
 Supervisor 轮询 → Coordinator 生成 task → 构建 prompt → 启动 Agent CLI
@@ -74,7 +74,7 @@ V2: Goal → Planner → [Objective, Objective] → 每个 Objective 一个 Sess
               │                             │
      ┌────────▼─────────┐         ┌────────▼─────────┐
      │    Objective      │         │    Objective      │  Planner 生成
-     │  "实现伤害计算"     │         │  "实现属性系统"     │  ForgeFlow 调度的单元
+     │  "实现伤害计算"     │         │  "实现属性系统"     │  Paddock 调度的单元
      └────────┬─────────┘         └────────┬─────────┘
               │                             │
      ┌────────▼─────────┐         ┌────────▼─────────┐
@@ -87,7 +87,7 @@ V2: Goal → Planner → [Objective, Objective] → 每个 Objective 一个 Sess
        CP1   CP2   CP3             CP1   CP2   CP3     Checkpoint = commit
 ```
 
-**ForgeFlow 只控制到 Objective 层级。Objective 以下由 Agent 自主管理。**
+**Paddock 只控制到 Objective 层级。Objective 以下由 Agent 自主管理。**
 
 ---
 
@@ -104,8 +104,8 @@ V2: Goal → Planner → [Objective, Objective] → 每个 Objective 一个 Sess
 CREATE TABLE projects (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
-    repo_root TEXT NOT NULL,            -- 相对于 FORGEFLOW_ROOT
-    worktrees_root TEXT NOT NULL,       -- 相对于 FORGEFLOW_ROOT
+    repo_root TEXT NOT NULL,            -- 相对于 PADDOCK_ROOT
+    worktrees_root TEXT NOT NULL,       -- 相对于 PADDOCK_ROOT
     integrator_only_patterns TEXT,      -- JSON 数组
     max_parallel_sessions INTEGER DEFAULT 2,
     session_defaults TEXT,              -- JSON: 默认 session budget
@@ -292,7 +292,7 @@ CREATE TABLE planner_runs (
 );
 ```
 
-### 3.2 数据库模块 `forgeflow/db.py`
+### 3.2 数据库模块 `paddock/db.py`
 
 ```python
 """
@@ -310,7 +310,7 @@ CREATE TABLE planner_runs (
 
 # 必须实现的核心方法：
 
-class ForgeFlowDB:
+class PaddockDB:
     def __init__(self, db_path: str): ...
     def initialize(self): ...  # 建表、启用 WAL
 
@@ -467,7 +467,7 @@ def can_start_new_session(project):
 
 ### 5.1 Supervisor V2 (`scripts/supervisor.py`)
 
-Supervisor 是 ForgeFlow 的主进程，与 V1 保持相同的 CLI 接口：
+Supervisor 是 Paddock 的主进程，与 V1 保持相同的 CLI 接口：
 
 ```bash
 # 基本用法
@@ -507,7 +507,7 @@ python scripts/supervisor.py --duration-minutes 120 --poll-seconds 10 --max-para
 **核心循环**：
 
 ```python
-def main_loop(db: ForgeFlowDB, poll_seconds: int = 20):
+def main_loop(db: PaddockDB, poll_seconds: int = 20):
     while True:
         for project in db.list_active_projects():
             # Phase 1: 收割完成的 Session
@@ -821,7 +821,7 @@ def dispatch_ready_objectives(db, project):
 ```markdown
 # 角色
 
-你是 ForgeFlow Planner，负责为项目规划下一批工作目标（Objective）。
+你是 Paddock Planner，负责为项目规划下一批工作目标（Objective）。
 
 # 当前项目状态
 
@@ -942,7 +942,7 @@ def start_planner(db, project):
 ```markdown
 # 工作会话
 
-你正在一个 ForgeFlow 工作会话中。你的任务是自主完成以下目标。
+你正在一个 Paddock 工作会话中。你的任务是自主完成以下目标。
 
 ## 目标
 
@@ -1174,8 +1174,8 @@ POST   /api/projects/{id}/planner/trigger → 手动触发 Planner
 重构后的目录结构：
 
 ```
-ForgeFlow/
-├── forgeflow/                    # 核心 Python 包
+Paddock/
+├── paddock/                    # 核心 Python 包
 │   ├── __init__.py
 │   ├── db.py                     # SQLite 数据层
 │   ├── models.py                 # 数据模型定义
@@ -1214,7 +1214,7 @@ ForgeFlow/
 │   └── frontend/                 # React 前端（复用现有）
 │
 ├── runtime/                      # 运行时数据（.gitignore）
-│   ├── forgeflow.db              # SQLite 数据库
+│   ├── paddock.db              # SQLite 数据库
 │   └── projects/
 │       └── {project-id}/
 │           └── logs/             # Session / Planner 日志
@@ -1235,9 +1235,9 @@ ForgeFlow/
 **Objective**: 实现 SQLite 数据层和数据库初始化
 
 **交付物**：
-- `forgeflow/db.py` — 完整的数据库操作模块
-- `forgeflow/models.py` — 数据模型
-- `forgeflow/config.py` — 配置管理
+- `paddock/db.py` — 完整的数据库操作模块
+- `paddock/models.py` — 数据模型
+- `paddock/config.py` — 配置管理
 - `scripts/init_db.py` — 数据库初始化脚本
 - `scripts/migrate_v1.py` — V1 数据迁移脚本
 - 单元测试
@@ -1373,9 +1373,9 @@ Phase 1 的迁移脚本会将 V1 的所有数据导入 SQLite。迁移完成后�
 
 ```gitignore
 # Runtime data
-runtime/forgeflow.db
-runtime/forgeflow.db-wal
-runtime/forgeflow.db-shm
+runtime/paddock.db
+runtime/paddock.db-wal
+runtime/paddock.db-shm
 runtime/projects/*/logs/
 
 # Python
@@ -1405,13 +1405,13 @@ dist/
 
 ```bash
 # 必需
-FORGEFLOW_ROOT=/path/to/ForgeFlow          # ForgeFlow 根目录
+PADDOCK_ROOT=/path/to/Paddock          # Paddock 根目录
 
 # 可选
-FORGEFLOW_DB=runtime/forgeflow.db          # 数据库路径（相对于 FORGEFLOW_ROOT）
-FORGEFLOW_LOG_LEVEL=INFO                   # 日志级别
-FORGEFLOW_POLL_SECONDS=20                  # Supervisor 轮询间隔
-FORGEFLOW_PLANNER_COOLDOWN=300             # Planner 冷却时间（秒）
+PADDOCK_DB=runtime/paddock.db          # 数据库路径（相对于 PADDOCK_ROOT）
+PADDOCK_LOG_LEVEL=INFO                   # 日志级别
+PADDOCK_POLL_SECONDS=20                  # Supervisor 轮询间隔
+PADDOCK_PLANNER_COOLDOWN=300             # Planner 冷却时间（秒）
 ```
 
 ---

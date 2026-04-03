@@ -344,7 +344,7 @@ def process_coordinator_plan(dry_run: bool) -> list[str]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run the ForgeFlow supervisor loop.")
+    parser = argparse.ArgumentParser(description="Run the Paddock supervisor loop.")
     parser.add_argument("--duration-minutes", type=int, default=60)
     parser.add_argument("--poll-seconds", type=int, default=20)
     parser.add_argument("--max-parallel", type=int, default=2)

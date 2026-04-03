@@ -1,6 +1,6 @@
-# ForgeFlow Scripts
+# Paddock Scripts
 
-这里放 ForgeFlow 自动化与调度脚本。
+这里放 Paddock 自动化与调度脚本。
 
 ## 当前脚本
 
@@ -49,15 +49,15 @@
 先用 dry-run 验证：
 
 ```bash
-cd /Users/roganic/Documents/ObsidianVault/20-Projects/Incubating/ForgeFlow
-FORGEFLOW_PROJECT=huanjie-2 python3 scripts/supervisor.py --once --dry-run
+cd /path/to/paddock
+PADDOCK_PROJECT=my-project python3 scripts/supervisor.py --once --dry-run
 ```
 
 再用短时间真实运行验证：
 
 ```bash
-cd /Users/roganic/Documents/ObsidianVault/20-Projects/Incubating/ForgeFlow
-FORGEFLOW_PROJECT=huanjie-2 python3 scripts/supervisor.py --duration-minutes 5 --max-parallel 1
+cd /path/to/paddock
+PADDOCK_PROJECT=my-project python3 scripts/supervisor.py --duration-minutes 5 --max-parallel 1
 ```
 
 等这一步稳定，再继续把 integrator 自动收口接上。

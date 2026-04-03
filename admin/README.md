@@ -1,6 +1,6 @@
-# ForgeFlow Admin
+# Paddock Admin
 
-ForgeFlow 的独立 dashboard 与只读控制面。
+Paddock 的独立 dashboard 与只读控制面。
 
 ## 目标
 
@@ -11,7 +11,7 @@ ForgeFlow 的独立 dashboard 与只读控制面。
 ## 服务组成
 
 - `backend/`
-  - 只读暴露 ForgeFlow runtime、git worktree、运行状态、时间线
+  - 只读暴露 Paddock runtime、git worktree、运行状态、时间线
   - 默认端口：`8100`
 - `frontend/`
   - dashboard 静态前端
@@ -36,7 +36,8 @@ ForgeFlow 的独立 dashboard 与只读控制面。
 ## 启动
 
 ```bash
-cd /Users/roganic/Documents/ObsidianVault/20-Projects/Incubating/ForgeFlow
+cd /path/to/paddock
+export PADDOCK_PROJECT=my-project
 ./admin/scripts/start.sh
 ```
 

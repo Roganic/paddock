@@ -1,3 +1,7 @@
+# Local environment variables (never commit)
+.env
+.env.local
+
 # macOS
 .DS_Store
 
@@ -44,6 +48,11 @@ admin/run/
 
 # Backups
 *.bak
+
+# Runtime state files (project-specific, not for version control)
+runtime/projects/*/tasks.yaml
+runtime/projects/*/board.md
+runtime/projects/*/reviews.md
 
 # Legacy V1 runtime artifacts (to be removed after migration)
 runtime/projects/*/dispatch/*

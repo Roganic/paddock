@@ -13,17 +13,22 @@ import yaml
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-FRAMEWORK_ROOT = Path(os.environ.get("FORGEFLOW_ROOT", SCRIPT_DIR.parent)).resolve()
+FRAMEWORK_ROOT = Path(os.environ.get("PADDOCK_ROOT", SCRIPT_DIR.parent)).resolve()
 PROJECTS_DIR = FRAMEWORK_ROOT / "projects"
 RUNTIME_PROJECTS_DIR = FRAMEWORK_ROOT / "runtime" / "projects"
-DEFAULT_PROJECT = os.environ.get("FORGEFLOW_PROJECT", "huanjie-2")
-DEFAULT_PROXY_ENV = {
-    "HTTP_PROXY": "http://127.0.0.1:7897",
-    "HTTPS_PROXY": "http://127.0.0.1:7897",
-    "ALL_PROXY": "http://127.0.0.1:7897",
-    "NO_PROXY": "localhost,127.0.0.1,::1",
-    "NODE_OPTIONS": "--use-env-proxy",
-}
+DEFAULT_PROJECT = os.environ.get("PADDOCK_PROJECT") or None
+_proxy_url = os.environ.get("PADDOCK_PROXY", "")
+DEFAULT_PROXY_ENV: dict[str, str] = (
+    {
+        "HTTP_PROXY": _proxy_url,
+        "HTTPS_PROXY": _proxy_url,
+        "ALL_PROXY": _proxy_url,
+        "NO_PROXY": os.environ.get("PADDOCK_NO_PROXY", "localhost,127.0.0.1,::1"),
+        "NODE_OPTIONS": "--use-env-proxy",
+    }
+    if _proxy_url
+    else {}
+)
 DEFAULT_INTEGRATOR_ONLY_PATTERNS = [
     "README.md",
     "AGENTS.md",
@@ -31,7 +36,7 @@ DEFAULT_INTEGRATOR_ONLY_PATTERNS = [
     "docs/rules-core.md",
     "docs/ai-architecture.md",
     "docs/tech-choices.md",
-    ".forgeflow/**",
+    ".paddock/**",
 ]
 
 
@@ -56,7 +61,7 @@ def _load_yaml(path: Path) -> dict[str, Any]:
 
 
 def _project_config_path(slug: str) -> Path:
-    override = os.environ.get("FORGEFLOW_PROJECT_CONFIG")
+    override = os.environ.get("PADDOCK_PROJECT_CONFIG")
     if override:
         return Path(override).resolve()
     return (PROJECTS_DIR / f"{slug}.yaml").resolve()
@@ -64,6 +69,10 @@ def _project_config_path(slug: str) -> Path:
 
 def load_project_context(project_slug: str | None = None) -> ProjectContext:
     slug = project_slug or DEFAULT_PROJECT
+    if not slug:
+        raise ValueError(
+            "No project specified. Set PADDOCK_PROJECT env var or pass --project <slug>."
+        )
     config_path = _project_config_path(slug)
     config = _load_yaml(config_path)
 
@@ -89,7 +98,7 @@ def load_project_context(project_slug: str | None = None) -> ProjectContext:
     )
 
 
-CONTEXT = load_project_context()
+CONTEXT = load_project_context(os.environ.get("PADDOCK_PROJECT"))
 TASKS_PATH = CONTEXT.runtime_root / "tasks.yaml"
 BOARD_PATH = CONTEXT.runtime_root / "board.md"
 REVIEWS_PATH = CONTEXT.runtime_root / "reviews.md"

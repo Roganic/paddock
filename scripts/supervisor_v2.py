@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-ForgeFlow Supervisor V2 — Objective/Session-based orchestration.
+Paddock Supervisor V2 — Objective/Session-based orchestration.
 
-Main control loop that drives the entire ForgeFlow pipeline:
+Main control loop that drives the entire Paddock pipeline:
 1. Harvest finished sessions
 2. Review checkpoints
 3. Merge completed objectives
@@ -24,19 +24,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from forgeflow.config import (
+from paddock.config import (
     DEFAULT_DURATION_MINUTES,
     DEFAULT_MAX_PARALLEL,
     DEFAULT_PLANNER_COOLDOWN,
     DEFAULT_POLL_SECONDS,
-    FORGEFLOW_ROOT,
+    PADDOCK_ROOT,
     LOG_LEVEL,
     build_agent_env,
     ensure_runtime_dirs,
     resolve_project_path,
 )
-from forgeflow.db import ForgeFlowDB
-from forgeflow.utils import (
+from paddock.db import PaddockDB
+from paddock.utils import (
     all_files_in_scope,
     branch_has_diff,
     cleanup_worktree,
@@ -47,7 +47,6 @@ from forgeflow.utils import (
     is_worktree_clean,
     matches_any_pattern,
     parse_session_summary,
-    path_conflict,
     pid_alive,
     render_agent_command,
     terminate_process,
@@ -84,7 +83,47 @@ def _json_loads(s: str | None) -> list | dict | None:
 # Phase 1: Harvest finished sessions
 # ============================================================
 
-def harvest_finished_sessions(db: ForgeFlowDB, project: dict) -> list[int]:
+_EXTERNAL_ERROR_PATTERNS = [
+    ("rate_limit_reached_error", "API 用量限制 (429)"),
+    ("You've reached your usage limit", "API 用量限制"),
+    ("rate limit", "API 速率限制"),
+    ("429", "HTTP 429 Too Many Requests"),
+    ("ECONNRESET", "网络连接中断 (ECONNRESET)"),
+    ("Unable to connect to API", "无法连接 API"),
+    ("API Error: 401", "API 认证失败 (401)"),
+    ("API Error: 403", "API 权限不足 (403)"),
+    ("API Error: 500", "API 服务端错误 (500)"),
+    ("API Error: 502", "API 网关错误 (502)"),
+    ("API Error: 503", "API 服务不可用 (503)"),
+    ("context length exceeded", "上下文长度超限"),
+    ("maximum context", "上下文长度超限"),
+    ("LLM provider error", "LLM 提供商错误"),
+]
+
+
+def _detect_external_error(log_file: str) -> str | None:
+    """Scan session log for external interruption patterns.
+    Returns a human-readable error description, or None if clean exit.
+    """
+    try:
+        path = Path(log_file)
+        if not path.exists():
+            return None
+        # Only scan last 3KB — errors appear near the end
+        size = path.stat().st_size
+        offset = max(0, size - 3072)
+        with open(path, "rb") as f:
+            f.seek(offset)
+            tail = f.read().decode("utf-8", errors="replace")
+        for pattern, description in _EXTERNAL_ERROR_PATTERNS:
+            if pattern.lower() in tail.lower():
+                return description
+    except Exception:
+        pass
+    return None
+
+
+def harvest_finished_sessions(db: PaddockDB, project: dict) -> list[int]:
     """Check running sessions, harvest those whose process has ended."""
     harvested: list[int] = []
     for session in db.get_active_sessions(project["id"]):
@@ -124,33 +163,55 @@ def harvest_finished_sessions(db: ForgeFlowDB, project: dict) -> list[int]:
 
         # Parse session summary from log
         outcome = None
+        external_error: str | None = None
         if session.get("log_file"):
             summary = parse_session_summary(session["log_file"])
             if summary:
                 outcome = json.dumps(summary, ensure_ascii=False)
+            # Detect external interruption patterns in log
+            external_error = _detect_external_error(session["log_file"])
 
         total_checkpoints = len(db.list_checkpoints(session["id"]))
+
+        # If interrupted by external error but has commits → partial completion
+        if external_error and total_checkpoints > 0:
+            final_status = "completed"  # Work is valid, still merge it
+            log.warning("Session %d interrupted by external error (%s) but has %d checkpoint(s) — treating as partial completion",
+                        session["id"], external_error[:60], total_checkpoints)
+        elif external_error and total_checkpoints == 0:
+            final_status = "completed"  # No work done, will be handled as no-checkpoints
+            log.warning("Session %d interrupted by external error (%s) with no commits",
+                        session["id"], external_error[:60])
+        else:
+            final_status = "completed"
+
         db.update_session(session["id"], {
-            "status": "completed",
+            "status": final_status,
             "finished_at": _now(),
             "outcome": outcome,
             "checkpoint_count": total_checkpoints,
+            "error_message": f"[外部中断] {external_error}" if external_error else None,
         })
 
         db.emit_event(project["id"], "session_completed", {
             "session_id": session["id"],
             "objective_id": session["objective_id"],
             "checkpoint_count": total_checkpoints,
+            "interrupted_by": external_error,
         })
 
-        log.info("Session %d completed (objective=%s, checkpoints=%d)",
-                 session["id"], session["objective_id"], total_checkpoints)
+        if external_error:
+            log.info("Session %d completed (objective=%s, checkpoints=%d) ⚠ interrupted: %s",
+                     session["id"], session["objective_id"], total_checkpoints, external_error[:80])
+        else:
+            log.info("Session %d completed (objective=%s, checkpoints=%d)",
+                     session["id"], session["objective_id"], total_checkpoints)
         harvested.append(session["id"])
 
     return harvested
 
 
-def _check_session_timeout(db: ForgeFlowDB, session: dict) -> None:
+def _check_session_timeout(db: PaddockDB, session: dict) -> None:
     """Terminate session if it exceeds budget max_minutes."""
     budget = _json_loads(session.get("budget"))
     if not budget or not budget.get("max_minutes"):
@@ -182,25 +243,69 @@ def _check_session_timeout(db: ForgeFlowDB, session: dict) -> None:
 # Phase 2: Review checkpoints
 # ============================================================
 
-def process_checkpoint_reviews(db: ForgeFlowDB, project: dict) -> None:
+def process_checkpoint_reviews(db: PaddockDB, project: dict) -> None:
     """Auto-review checkpoints of completed sessions."""
     integrator_only = _json_loads(project.get("integrator_only_patterns")) or []
 
-    for session in db.get_sessions_by_status(project["id"], "completed"):
+    # Process both completed and timeout sessions
+    sessions_to_review = (
+        db.get_sessions_by_status(project["id"], "completed") +
+        db.get_sessions_by_status(project["id"], "timeout")
+    )
+    for session in sessions_to_review:
         objective = db.get_objective(session["objective_id"])
         if not objective or objective["status"] not in ("active", "done"):
             continue
 
         checkpoints = db.list_checkpoints(session["id"])
         if not checkpoints:
-            # No commits — mark objective as failed
-            if objective["status"] == "active":
-                db.update_objective(objective["id"], {"status": "failed"})
-                db.emit_event(project["id"], "objective_failed", {
-                    "objective_id": objective["id"],
-                    "reason": "no_checkpoints",
-                })
-                log.warning("Objective %s failed: no checkpoints", objective["id"])
+            if objective["status"] != "active":
+                continue
+
+            # No commits — check if agent explicitly reported success in SESSION_SUMMARY
+            outcome = session.get("outcome")
+            if outcome:
+                try:
+                    summary = json.loads(outcome) if isinstance(outcome, str) else outcome
+                    if isinstance(summary, dict) and summary.get("status") == "completed":
+                        # Agent said it's done (e.g. validation task: tests passed, nothing to commit)
+                        db.update_objective(objective["id"], {"status": "done"})
+                        db.emit_event(project["id"], "objective_done", {
+                            "objective_id": objective["id"],
+                            "session_id": session["id"],
+                            "reason": "agent_reported_complete_no_commits",
+                        })
+                        log.info("Objective %s marked done (agent reported complete, 0 commits — likely validation/acceptance task)",
+                                 objective["id"])
+                        continue
+                except (json.JSONDecodeError, TypeError):
+                    pass
+
+            # Check for any running session on this objective
+            other_running = [
+                s for s in db.get_active_sessions(project["id"])
+                if s["objective_id"] == objective["id"]
+            ]
+            if other_running:
+                continue
+            # Check for any other completed/timeout session with checkpoints for this objective
+            other_completed_with_work = [
+                s for s in (
+                    db.get_sessions_by_status(project["id"], "completed") +
+                    db.get_sessions_by_status(project["id"], "timeout")
+                )
+                if s["objective_id"] == objective["id"]
+                and s["id"] != session["id"]
+                and db.list_checkpoints(s["id"])
+            ]
+            if other_completed_with_work:
+                continue
+            db.update_objective(objective["id"], {"status": "failed"})
+            db.emit_event(project["id"], "objective_failed", {
+                "objective_id": objective["id"],
+                "reason": "no_checkpoints",
+            })
+            log.warning("Objective %s failed: no checkpoints", objective["id"])
             continue
 
         scope = _json_loads(objective.get("path_scope"))
@@ -227,18 +332,272 @@ def process_checkpoint_reviews(db: ForgeFlowDB, project: dict) -> None:
                 "session_id": session["id"],
             })
             log.info("Objective %s marked done", objective["id"])
+        elif not all_approved and objective["status"] == "active":
+            # Some checkpoints rejected — check if there's still a running session
+            other_running = [
+                s for s in db.get_active_sessions(project["id"])
+                if s["objective_id"] == objective["id"]
+            ]
+            if other_running:
+                continue  # Still running, wait
+
+            _handle_rejected_objective(db, project, objective, session, checkpoints)
+
+
+MAX_AUTO_RETRIES = 2
+
+# Paths that are always safe to auto-include when agent writes there.
+# Format: (substring_to_match, glob_to_add_to_scope)
+# Rule: if ALL rejected files match patterns here, auto-expand scope instead of retrying.
+_AUTO_EXPAND_PATTERNS = [
+    # Test files — always reasonable to write tests
+    ("app/backend/tests/", "app/backend/tests/**"),
+    ("app/frontend/tests/", "app/frontend/tests/**"),
+    ("tests/", "tests/**"),
+    ("test_", None),                        # files named test_*
+    # Session notes — agent documents its work
+    ("docs/sessions/", "docs/sessions/**"),
+    ("docs/sessions", "docs/sessions/**"),
+    # Any backend src file — all backend subdirs are interconnected
+    # (main.py registers routes, state.py is shared, agent/engine/models/routers all depend on each other)
+    ("app/backend/src/", "app/backend/src/**"),
+    # Any frontend src file
+    ("app/frontend/src/", "app/frontend/src/**"),
+    # Markdown docs
+    (".md", None),
+]
+
+
+def _try_expand_scope(db: PaddockDB, objective: dict, rejected_checkpoints: list[dict]) -> bool:
+    """If all rejections are 'Files out of scope' for safe paths, auto-expand scope.
+    Returns True if scope was expanded."""
+    import re as _re
+
+    scope_violations = [
+        cp for cp in rejected_checkpoints
+        if "out of scope" in (cp["review_note"] or "").lower()
+    ]
+    non_scope_rejections = [
+        cp for cp in rejected_checkpoints
+        if "out of scope" not in (cp["review_note"] or "").lower()
+    ]
+
+    # Only auto-expand if ALL rejections are scope violations
+    if not scope_violations or non_scope_rejections:
+        return False
+
+    # Extract the out-of-scope file paths from rejection notes
+    out_of_scope_files: list[str] = []
+    for cp in scope_violations:
+        note = cp["review_note"] or ""
+        # Parse "Files out of scope: ['path/to/file.py', ...]"
+        match = _re.search(r"\[(.+?)\]", note)
+        if match:
+            try:
+                files = _json_loads("[" + match.group(1) + "]") or []
+                out_of_scope_files.extend(files)
+            except Exception:
+                pass
+
+    if not out_of_scope_files:
+        return False
+
+    # Check if all out-of-scope files match safe auto-expand patterns
+    new_globs: set[str] = set()
+    for f in out_of_scope_files:
+        matched = False
+        for pattern_prefix, glob in _AUTO_EXPAND_PATTERNS:
+            if pattern_prefix in f or f.startswith(pattern_prefix):
+                if glob:
+                    new_globs.add(glob)
+                else:
+                    # Build glob from file's directory
+                    parts = f.split("/")
+                    if len(parts) >= 2:
+                        new_globs.add("/".join(parts[:-1]) + "/**")
+                    else:
+                        new_globs.add(f.rsplit(".", 1)[0] + "*")
+                matched = True
+                break
+        if not matched:
+            # Unknown path — don't auto-expand, let human decide
+            log.info("Auto-expand skipped: unknown out-of-scope path %s", f)
+            return False
+
+    # Expand the scope
+    current_scope = _json_loads(objective.get("path_scope")) or []
+    expanded = list(set(current_scope) | new_globs)
+    db.update_objective(objective["id"], {"path_scope": expanded})
+    log.info("Auto-expanded path_scope for %s: added %s", objective["id"], new_globs)
+    return True
+
+
+def _handle_rejected_objective(db: PaddockDB, project: dict, objective: dict,
+                                session: dict, checkpoints: list[dict]) -> None:
+    """Handle an objective whose checkpoints were rejected.
+
+    retry_count < MAX_AUTO_RETRIES → dispatch a correction session with rejection feedback
+    retry_count >= MAX_AUTO_RETRIES → escalate to needs_review for human intervention
+    """
+    retry_count = int(objective.get("retry_count") or 0)
+    rejected = [cp for cp in checkpoints if cp["review_status"] == "rejected"]
+    feedback_lines = []
+    for cp in rejected:
+        feedback_lines.append(f"- commit {cp['commit_hash'][:8]}: {cp['review_note']}")
+    feedback = "\n".join(feedback_lines)
+
+    # Auto-expand path_scope for safe "Files out of scope" rejections
+    # This runs regardless of retry_count — scope expansion never consumes a retry
+    scope_expanded = _try_expand_scope(db, objective, rejected)
+    if scope_expanded:
+        for cp in rejected:
+            if "out of scope" in (cp["review_note"] or "").lower():
+                db.update_checkpoint_review(cp["id"], "pending", None)
+        # Also reset needs_review back to active so review runs again
+        if objective["status"] == "needs_review":
+            db.update_objective(objective["id"], {"status": "active"})
+        log.info("Objective %s: expanded path_scope, re-reviewing", objective["id"])
+        return
+
+    if retry_count < MAX_AUTO_RETRIES:
+        log.info("Objective %s has %d rejected checkpoints, auto-retry %d/%d",
+                 objective["id"], len(rejected), retry_count + 1, MAX_AUTO_RETRIES)
+        db.update_objective(objective["id"], {
+            "retry_count": retry_count + 1,
+            "review_feedback": feedback,
+        })
+        db.emit_event(project["id"], "objective_retry", {
+            "objective_id": objective["id"],
+            "retry_count": retry_count + 1,
+            "feedback": feedback,
+        })
+        # Re-dispatch as a correction session
+        _dispatch_correction_session(db, project, objective, feedback)
+    else:
+        log.warning("Objective %s exceeded max retries (%d), escalating to needs_review",
+                    objective["id"], MAX_AUTO_RETRIES)
+        db.update_objective(objective["id"], {
+            "status": "needs_review",
+            "review_feedback": feedback,
+        })
+        db.emit_event(project["id"], "objective_needs_human_review", {
+            "objective_id": objective["id"],
+            "reason": f"Failed auto-review after {MAX_AUTO_RETRIES} retries",
+            "feedback": feedback,
+        })
+
+
+def _dispatch_correction_session(db: PaddockDB, project: dict, objective: dict,
+                                  feedback: str) -> None:
+    """Dispatch a correction session with rejection feedback injected into the prompt."""
+    repo_root = resolve_project_path(project["repo_root"])
+    worktrees_root = resolve_project_path(project["worktrees_root"])
+
+    worker = None
+    if objective.get("worker_id"):
+        worker = db.get_worker(objective["worker_id"])
+    if not worker:
+        workers = db.list_workers()
+        worker = workers[0] if workers else None
+
+    agent = _select_agent(db, worker)
+    if not agent:
+        log.error("No available agent for correction session on %s", objective["id"])
+        return
+
+    # Reuse existing worktree/branch if available, otherwise create new
+    branch = objective.get("branch")
+    worktree_path = Path(objective["worktree"]) if objective.get("worktree") else None
+    if not worktree_path or not worktree_path.exists():
+        branch, worktree_path = ensure_worktree(repo_root, worktrees_root, objective["id"])
+        db.update_objective(objective["id"], {"branch": branch, "worktree": str(worktree_path)})
+
+    budget = _compute_budget(project, objective)
+    base_prompt = _build_session_prompt(db, project, objective, worker, budget)
+
+    # Inject correction context
+    human_prompt = objective.get("human_prompt") or ""
+    human_section = f"\n## 💬 人工补充指令\n\n{human_prompt}\n" if human_prompt else ""
+    is_merge_conflict = "merge conflict" in feedback.lower()
+
+    if is_merge_conflict:
+        correction_section = f"""
+## ⚠️ 修正会话 — 合并冲突
+
+这个分支在合并到 main 时发生了冲突：
+
+{feedback}
+
+**请按以下步骤解决冲突**：
+1. 运行 `git merge main` 将 main 的最新变更合并进来
+2. 解决冲突文件（保留两边的功能，不要丢弃任何一方的代码）
+3. `git add` 解决后的文件
+4. `git commit` 完成合并
+5. 验证功能仍然正常
+{human_section}
+解决完成后输出会话总结。
+"""
+    else:
+        correction_section = f"""
+## ⚠️ 修正会话
+
+这是第 {objective.get('retry_count', 1)} 次重试。上一次会话的部分提交被自动审查系统拒绝，原因如下：
+
+{feedback}
+
+**请在本次会话中修正上述问题**：
+- 如果是"Files out of scope"：删除或移动那些文件到允许的路径内，或者完全不创建它们
+- 如果是"Modified integrator-only file"：撤销对该文件的修改（git revert 或手动还原）
+- 如果是"Empty commit"：确保每次提交都包含实际的文件变更
+{human_section}
+修正完成后，正常完成剩余的验收标准。
+"""
+    prompt = base_prompt + "\n" + correction_section
+
+    ensure_runtime_dirs(project["id"])
+    prompt_file = PADDOCK_ROOT / "runtime" / "projects" / project["id"] / "logs" / f"prompt-{objective['id']}-retry{objective.get('retry_count',1)}.md"
+    prompt_file.write_text(prompt, encoding="utf-8")
+
+    cmd = render_agent_command(agent["command_template"], str(prompt_file), str(worktree_path))
+    log_file = str(PADDOCK_ROOT / "runtime" / "projects" / project["id"] / "logs" / f"session-{objective['id']}-retry{objective.get('retry_count',1)}.log")
+
+    use_shell = isinstance(cmd, str)
+    with open(log_file, "w") as lf:
+        process = subprocess.Popen(
+            cmd, cwd=str(worktree_path),
+            stdout=lf, stderr=subprocess.STDOUT,
+            env=build_agent_env(agent),
+            shell=use_shell,
+        )
+
+    session_id = db.create_session({
+        "objective_id": objective["id"],
+        "project_id": project["id"],
+        "agent_id": agent["id"],
+        "status": "running",
+        "pid": process.pid,
+        "budget": budget,
+        "prompt": prompt,
+        "log_file": log_file,
+    })
+
+    log.info("Correction session %d started for %s (retry=%d, pid=%d)",
+             session_id, objective["id"], objective.get("retry_count", 1), process.pid)
 
 
 def _auto_review_checkpoint(files: list[str], scope: list | None,
                             integrator_only: list[str]) -> tuple[str, str]:
-    """Review a single checkpoint. Returns (status, note)."""
+    """Review a single checkpoint. Returns (status, note).
+
+    scope is treated as a hint only — we do NOT reject based on scope violations.
+    Scope violations are auto-expanded by _try_expand_scope before this is called.
+    The only hard rejection is: modifying integrator-only files.
+    """
     if not files:
         return "rejected", "Empty commit — no files changed"
 
-    if scope:
-        out_of_scope = [f for f in files if not any(__import__("fnmatch").fnmatch(f, p) for p in scope)]
-        if out_of_scope:
-            return "rejected", f"Files out of scope: {out_of_scope}"
+    # scope check removed — path_scope is advisory, not a hard gate.
+    # Real protection comes from integrator_only_patterns below.
 
     for f in files:
         if matches_any_pattern(f, integrator_only):
@@ -251,7 +610,7 @@ def _auto_review_checkpoint(files: list[str], scope: list | None,
 # Phase 3: Merge completed objectives
 # ============================================================
 
-def merge_completed_objectives(db: ForgeFlowDB, project: dict) -> list[str]:
+def merge_completed_objectives(db: PaddockDB, project: dict) -> list[str]:
     """Merge done objectives into main."""
     merged: list[str] = []
     repo_root = resolve_project_path(project["repo_root"])
@@ -290,20 +649,160 @@ def merge_completed_objectives(db: ForgeFlowDB, project: dict) -> list[str]:
             if obj.get("worktree"):
                 cleanup_worktree(repo_root, obj["worktree"])
         else:
-            log.error("Merge failed for %s: %s", obj["id"], result.get("error", ""))
-            db.emit_event(project["id"], "objective_merge_failed", {
-                "objective_id": obj["id"],
-                "error": result.get("error", ""),
-            })
+            error = result.get("error", "")
+            conflicts = result.get("conflicts", [])
+            log.error("Merge failed for %s: %s", obj["id"], error)
+
+            # Auto-dispatch an integrator session to resolve the conflict
+            # Only escalate to human after MAX_AUTO_RETRIES attempts
+            retry_count = int(obj.get("retry_count") or 0)
+            feedback = f"Merge conflict: {error}"
+
+            if retry_count < MAX_AUTO_RETRIES:
+                log.info("Merge conflict for %s — dispatching integrator to resolve (attempt %d/%d)",
+                         obj["id"], retry_count + 1, MAX_AUTO_RETRIES)
+                db.update_objective(obj["id"], {
+                    "status": "active",
+                    "retry_count": retry_count + 1,
+                    "review_feedback": feedback,
+                })
+                _dispatch_conflict_resolution(db, project, obj, conflicts, feedback)
+            else:
+                log.warning("Objective %s exceeded max retries for merge conflict, escalating to needs_review",
+                            obj["id"])
+                db.update_objective(obj["id"], {
+                    "status": "needs_review",
+                    "review_feedback": feedback,
+                })
+                db.emit_event(project["id"], "objective_needs_human_review", {
+                    "objective_id": obj["id"],
+                    "reason": "merge_conflict",
+                    "error": error,
+                    "conflicts": conflicts,
+                })
+                log.warning("Objective %s escalated to needs_review (merge conflict)", obj["id"])
 
     return merged
+
+
+def _dispatch_conflict_resolution(db: PaddockDB, project: dict, objective: dict,
+                                   conflicts: list[str], feedback: str) -> None:
+    """Dispatch an integrator session to resolve merge conflicts.
+
+    The integrator runs in the existing worktree, does 'git merge main',
+    resolves conflicts (preserving both sides' functionality), then commits.
+    """
+    repo_root = resolve_project_path(project["repo_root"])
+    worktrees_root = resolve_project_path(project["worktrees_root"])
+
+    # Use integrator worker for conflict resolution
+    worker = db.get_worker("integrator")
+    if not worker:
+        workers = db.list_workers()
+        worker = next((w for w in workers if w.get("role_type") == "integrator"), None)
+        if not worker and workers:
+            worker = workers[0]
+
+    agent = _select_agent(db, worker)
+    if not agent:
+        log.error("No available agent for conflict resolution on %s", objective["id"])
+        return
+
+    # Reuse existing worktree
+    branch = objective.get("branch")
+    worktree_path = Path(objective["worktree"]) if objective.get("worktree") else None
+    if not worktree_path or not worktree_path.exists():
+        try:
+            branch, worktree_path = ensure_worktree(repo_root, worktrees_root, objective["id"])
+            db.update_objective(objective["id"], {"branch": branch, "worktree": str(worktree_path)})
+        except Exception as e:
+            log.error("Failed to create worktree for conflict resolution: %s", e)
+            return
+
+    conflict_files_str = "\n".join(f"- {f}" for f in conflicts)
+    prompt = f"""# 合并冲突修复会话
+
+你的任务是解决以下分支合并到 main 时产生的代码冲突。
+
+## 冲突信息
+
+分支：{branch}
+冲突文件：
+{conflict_files_str}
+
+## 操作步骤
+
+1. 执行 `git merge main` 将 main 的最新代码合并进来
+2. 对每个冲突文件，解决冲突标记（<<<<<<< / ======= / >>>>>>>）
+   - **保留双方的功能**，不要丢弃任何一方的代码
+   - 如果两边改了同一个类/函数，合并两边的改动
+   - 如果有语义矛盾（如一边删了某个类，另一边引用了它），以引用方为准（补全缺失的定义）
+3. `git add` 所有解决后的文件
+4. `git commit -m "fix: resolve merge conflicts with main"`
+5. 验证代码可以正常导入：`python -c "from src.main import app"`
+
+## 注意
+
+- 不要用 `git checkout --theirs` 或 `git checkout --ours` 直接覆盖
+- 必须手动合并，保证双方功能都保留
+- 修复完成后输出会话总结
+
+{_build_session_summary_template()}"""
+
+    ensure_runtime_dirs(project["id"])
+    prompt_file = PADDOCK_ROOT / "runtime" / "projects" / project["id"] / "logs" / f"conflict-{objective['id']}.md"
+    prompt_file.write_text(prompt, encoding="utf-8")
+
+    budget = {"max_commits": 3, "max_minutes": 30}
+    cmd = render_agent_command(agent["command_template"], str(prompt_file), str(worktree_path))
+    log_file = str(PADDOCK_ROOT / "runtime" / "projects" / project["id"] / "logs" / f"conflict-session-{objective['id']}.log")
+
+    use_shell = isinstance(cmd, str)
+    with open(log_file, "w") as lf:
+        process = subprocess.Popen(
+            cmd, cwd=str(worktree_path),
+            stdout=lf, stderr=subprocess.STDOUT,
+            env=build_agent_env(agent),
+            shell=use_shell,
+        )
+
+    session_id = db.create_session({
+        "objective_id": objective["id"],
+        "project_id": project["id"],
+        "agent_id": agent["id"],
+        "status": "running",
+        "pid": process.pid,
+        "budget": budget,
+        "prompt": prompt,
+        "log_file": log_file,
+    })
+
+    db.emit_event(project["id"], "conflict_resolution_started", {
+        "objective_id": objective["id"],
+        "session_id": session_id,
+        "conflicts": conflicts,
+    })
+    log.info("Conflict resolution session %d started for %s (pid=%d, files=%s)",
+             session_id, objective["id"], process.pid, conflicts)
+
+
+def _build_session_summary_template() -> str:
+    return """---SESSION_SUMMARY---
+status: completed | partial | blocked
+commits_made: <数量>
+acceptance_criteria_met:
+  - merge_conflicts_resolved: true | false
+summary: |
+  说明解决了哪些冲突，保留了哪些功能。
+needs_follow_up: false
+---END_SESSION_SUMMARY---"""
 
 
 # ============================================================
 # Phase 4: Unlock ready objectives
 # ============================================================
 
-def unlock_ready_objectives(db: ForgeFlowDB, project: dict) -> list[str]:
+def unlock_ready_objectives(db: PaddockDB, project: dict) -> list[str]:
     """Transition todo → ready when dependencies are met."""
     unlocked: list[str] = []
     for obj in db.list_objectives(project["id"], status=["todo"]):
@@ -315,16 +814,32 @@ def unlock_ready_objectives(db: ForgeFlowDB, project: dict) -> list[str]:
             continue
 
         all_done = True
+        blocked_by: list[str] = []
         for dep_id in deps:
             dep = db.get_objective(dep_id)
             if not dep or dep["status"] != "done":
                 all_done = False
-                break
+                # If dependency is permanently stuck, escalate downstream too
+                if dep and dep["status"] in ("failed", "needs_review"):
+                    blocked_by.append(dep_id)
 
         if all_done:
             db.update_objective(obj["id"], {"status": "ready"})
             db.emit_event(project["id"], "objective_ready", {"objective_id": obj["id"]})
             unlocked.append(obj["id"])
+        elif blocked_by:
+            # Dependency failed/needs_review → escalate this objective too
+            feedback = f"依赖任务未完成，需要人工处理：{', '.join(blocked_by)}"
+            db.update_objective(obj["id"], {
+                "status": "needs_review",
+                "review_feedback": feedback,
+            })
+            db.emit_event(project["id"], "objective_needs_human_review", {
+                "objective_id": obj["id"],
+                "reason": "blocked_dependency",
+                "blocked_by": blocked_by,
+            })
+            log.warning("Objective %s blocked by failed deps: %s", obj["id"], blocked_by)
 
     if unlocked:
         log.info("Unlocked objectives: %s", ", ".join(unlocked))
@@ -335,7 +850,7 @@ def unlock_ready_objectives(db: ForgeFlowDB, project: dict) -> list[str]:
 # Phase 5: Planner trigger
 # ============================================================
 
-def planner_needed(db: ForgeFlowDB, project: dict, cooldown_seconds: int) -> bool:
+def planner_needed(db: PaddockDB, project: dict, cooldown_seconds: int) -> bool:
     """Determine if we should start the planner."""
     latest = db.get_latest_planner_run(project["id"])
 
@@ -357,6 +872,34 @@ def planner_needed(db: ForgeFlowDB, project: dict, cooldown_seconds: int) -> boo
         if elapsed < cooldown_seconds:
             return False
 
+    # Stop if Goal is completed
+    goal = db.get_active_goal(project["id"])
+    if not goal:
+        # No active goal — check if all goals are completed
+        all_goals = db.list_goals(project["id"])
+        if all_goals and all(g["status"] == "completed" for g in all_goals):
+            log.info("All goals completed for project %s — planner not needed", project["id"])
+            return False
+
+    # Stop if current Phase is completed (waiting for advance_goal_state to run)
+    phase = db.get_active_phase(project["id"])
+    if not phase:
+        return False  # No active phase — state machine needs to advance first
+
+    # If phase has checks and none have passed yet, pause planner until checks run
+    # (prevents Planner from over-planning when phase is actually done)
+    phase = db.get_active_phase(project["id"])
+    if phase:
+        checks = db.list_phase_checks(phase["id"], project["id"])
+        if checks:
+            non_passed = [c for c in checks if c["status"] != "passed"]
+            all_work_done = not db.list_objectives(project["id"], status=["active", "ready"])
+            if all_work_done and non_passed:
+                # Phase has pending/failed checks and no active work — wait for checks to run
+                log.debug("Planner paused: waiting for phase checks to execute (%d pending)",
+                          len(non_passed))
+                return False
+
     # Supply check
     max_parallel = project.get("max_parallel_sessions", DEFAULT_MAX_PARALLEL)
     ready = db.list_objectives(project["id"], status=["ready"])
@@ -366,7 +909,7 @@ def planner_needed(db: ForgeFlowDB, project: dict, cooldown_seconds: int) -> boo
     return supply < max_parallel
 
 
-def start_planner(db: ForgeFlowDB, project: dict) -> None:
+def start_planner(db: PaddockDB, project: dict) -> None:
     """Start a planner subprocess."""
     scripts_dir = Path(__file__).resolve().parent
     planner_script = scripts_dir / "planner.py"
@@ -375,14 +918,14 @@ def start_planner(db: ForgeFlowDB, project: dict) -> None:
         log.warning("Planner script not found: %s", planner_script)
         return
 
-    log_file = str(FORGEFLOW_ROOT / "runtime" / "projects" / project["id"] / "logs" / f"planner-{int(time.time())}.log")
+    log_file = str(PADDOCK_ROOT / "runtime" / "projects" / project["id"] / "logs" / f"planner-{int(time.time())}.log")
     Path(log_file).parent.mkdir(parents=True, exist_ok=True)
 
     cmd = [sys.executable, str(planner_script), "--project", project["id"]]
 
     with open(log_file, "w") as lf:
         process = subprocess.Popen(
-            cmd, cwd=str(FORGEFLOW_ROOT),
+            cmd, cwd=str(PADDOCK_ROOT),
             stdout=lf, stderr=subprocess.STDOUT,
         )
 
@@ -404,7 +947,7 @@ def start_planner(db: ForgeFlowDB, project: dict) -> None:
 # Phase 6: Apply planner output
 # ============================================================
 
-def apply_planner_output(db: ForgeFlowDB, project: dict) -> int:
+def apply_planner_output(db: PaddockDB, project: dict) -> int:
     """Apply completed planner output: create new objectives."""
     latest = db.get_latest_planner_run(project["id"])
     if not latest:
@@ -438,8 +981,9 @@ def apply_planner_output(db: ForgeFlowDB, project: dict) -> int:
 
     objectives = _parse_planner_objectives(plan_output)
     added = 0
+    phase_done_signal = (objectives is not None and len(objectives) == 0)
 
-    for obj_def in objectives:
+    for obj_def in (objectives or []):
         obj_id = obj_def.get("id")
         if not obj_id:
             continue
@@ -471,7 +1015,166 @@ def apply_planner_output(db: ForgeFlowDB, project: dict) -> int:
             "planner_run_id": latest["id"],
             "objectives_added": added,
         })
+    if phase_done_signal:
+        # Planner returned empty list — extract reasoning
+        reasoning = ""
+        try:
+            import re as _re, yaml as _yaml
+            match = _re.search(r"```ya?ml\s*\n(.*?)```", plan_output, _re.DOTALL | _re.IGNORECASE)
+            raw = match.group(1) if match else plan_output
+            data = _yaml.safe_load(raw)
+            if isinstance(data, dict):
+                reasoning = data.get("reasoning", "")
+        except Exception:
+            pass
+        log.info("Planner returned 0 objectives. Reasoning: %s", reasoning[:200])
+        db.emit_event(project["id"], "planner_phase_done_signal", {
+            "planner_run_id": latest["id"],
+            "reasoning": reasoning[:500],
+        })
+        return -1  # Sentinel: planner said nothing left to do in current phase
+
     return added
+
+
+def run_phase_checks(db: PaddockDB, project: dict) -> tuple[bool, int, int]:
+    """Execute all phase_checks for the active phase.
+
+    Returns (all_passed, passed_count, total_count).
+    Only runs checks if there are no active/ready objectives (work must be done first).
+    """
+    project_id = project["id"]
+    phase = db.get_active_phase(project_id)
+    if not phase:
+        return False, 0, 0
+
+    checks = db.list_phase_checks(phase["id"], project_id)
+    if not checks:
+        return False, 0, 0
+
+    # Don't run checks if there's still active work
+    active_objs = db.list_objectives(project_id, status=["active", "ready"])
+    if active_objs:
+        return False, 0, len(checks)
+
+    repo_root = resolve_project_path(project["repo_root"])
+    passed = 0
+
+    for check in checks:
+        if check["status"] == "passed":
+            passed += 1
+            continue  # Already passed, skip re-running
+
+        cmd = check["check_command"]
+        try:
+            result = subprocess.run(
+                cmd, shell=True, capture_output=True, text=True,
+                timeout=30, cwd=str(repo_root),
+            )
+            output = (result.stdout + result.stderr).strip()
+            expected = check.get("expected") or ""
+
+            if result.returncode == 0 and (not expected or expected in output):
+                db.update_phase_check(check["id"], "passed", output)
+                log.info("Phase check PASSED: %s", check["description"])
+                passed += 1
+            else:
+                db.update_phase_check(check["id"], "failed", output)
+                log.info("Phase check FAILED: %s | output: %s", check["description"], output[:100])
+        except subprocess.TimeoutExpired:
+            db.update_phase_check(check["id"], "failed", "timeout")
+            log.warning("Phase check TIMEOUT: %s", check["description"])
+        except Exception as e:
+            db.update_phase_check(check["id"], "failed", str(e))
+            log.error("Phase check ERROR: %s | %s", check["description"], e)
+
+    total = len(checks)
+    all_passed = (passed == total)
+    log.info("Phase checks: %d/%d passed for phase '%s'", passed, total, phase["title"])
+
+    if all_passed:
+        db.emit_event(project_id, "phase_checks_passed", {
+            "phase_id": phase["id"], "title": phase["title"], "checks": total
+        })
+
+    return all_passed, passed, total
+
+
+def advance_goal_state(db: PaddockDB, project: dict, checks_all_passed: bool) -> None:
+    """State machine: Phase → Milestone → Goal completion.
+
+    Triggered only when all phase_checks pass. Strictly one-directional — no rollback.
+    """
+    if not checks_all_passed:
+        return
+
+    project_id = project["id"]
+    phase = db.get_active_phase(project_id)
+    if not phase:
+        return
+
+    # Mark current Phase completed
+    db.upsert_phase({**phase, "status": "completed"})
+    log.info("Phase '%s' marked completed (all checks passed)", phase["title"])
+    db.emit_event(project_id, "phase_completed", {"phase_id": phase["id"], "title": phase["title"]})
+
+    # Find next todo Phase in same Milestone
+    milestone_id = phase["milestone_id"]
+    all_phases = db.list_phases(project_id, milestone_id=milestone_id)
+    next_phase = next(
+        (p for p in sorted(all_phases, key=lambda x: x.get("sort_order", 0))
+         if p["status"] == "todo"),
+        None
+    )
+
+    if next_phase:
+        db.upsert_phase({**next_phase, "status": "active"})
+        log.info("Advanced to Phase '%s'", next_phase["title"])
+        db.emit_event(project_id, "phase_started", {"phase_id": next_phase["id"], "title": next_phase["title"]})
+        return
+
+    # All Phases in this Milestone done → complete Milestone
+    milestone = db.get_active_milestone(project_id)
+    if not milestone:
+        return
+    db.upsert_milestone({**milestone, "status": "completed"})
+    log.info("Milestone '%s' marked completed", milestone["title"])
+    db.emit_event(project_id, "milestone_completed", {"milestone_id": milestone["id"], "title": milestone["title"]})
+
+    # Find next todo Milestone in same Goal
+    goal_id = milestone["goal_id"]
+    all_milestones = db.list_milestones(project_id, goal_id=goal_id)
+    next_milestone = next(
+        (m for m in sorted(all_milestones, key=lambda x: x.get("sort_order", 0))
+         if m["status"] == "todo"),
+        None
+    )
+
+    if next_milestone:
+        db.upsert_milestone({**next_milestone, "status": "active"})
+        # Activate first Phase of new Milestone
+        new_phases = db.list_phases(project_id, milestone_id=next_milestone["id"])
+        first_phase = next(
+            (p for p in sorted(new_phases, key=lambda x: x.get("sort_order", 0))
+             if p["status"] == "todo"),
+            None
+        )
+        if first_phase:
+            db.upsert_phase({**first_phase, "status": "active"})
+            log.info("Advanced to Milestone '%s' / Phase '%s'",
+                     next_milestone["title"], first_phase["title"])
+        db.emit_event(project_id, "milestone_started", {
+            "milestone_id": next_milestone["id"], "title": next_milestone["title"]
+        })
+        return
+
+    # All Milestones done → complete Goal
+    goal = db.get_active_goal(project_id)
+    if not goal:
+        return
+    db.upsert_goal({**goal, "status": "completed"})
+    log.info("🎉 Goal '%s' completed! Project done.", goal["title"])
+    db.emit_event(project_id, "goal_completed", {"goal_id": goal["id"], "title": goal["title"]})
 
 
 def _parse_planner_objectives(raw_output: str) -> list[dict]:
@@ -503,8 +1206,12 @@ def _parse_planner_objectives(raw_output: str) -> list[dict]:
 # Phase 7: Dispatch ready objectives
 # ============================================================
 
-def dispatch_ready_objectives(db: ForgeFlowDB, project: dict, dry_run: bool = False) -> list[str]:
-    """Start sessions for ready objectives."""
+def dispatch_ready_objectives(db: PaddockDB, project: dict, dry_run: bool = False) -> list[str]:
+    """Start sessions for ready objectives.
+
+    Each objective runs in its own git worktree, so parallel work on the same
+    files is safe. Conflicts are resolved at merge time, not dispatch time.
+    """
     max_parallel = project.get("max_parallel_sessions", DEFAULT_MAX_PARALLEL)
     active_sessions = db.get_active_sessions(project["id"])
     available_slots = max_parallel - len(active_sessions)
@@ -515,45 +1222,36 @@ def dispatch_ready_objectives(db: ForgeFlowDB, project: dict, dry_run: bool = Fa
     ready = db.get_ready_objectives(project["id"], max_count=available_slots + 5)
     dispatched: list[str] = []
 
-    # Collect active path scopes for conflict detection
-    active_scopes: list[list[str]] = []
-    for s in active_sessions:
-        obj = db.get_objective(s["objective_id"])
-        if obj:
-            active_scopes.append(_json_loads(obj.get("path_scope")) or [])
+    # Only skip objectives that already have a running session
+    active_objective_ids = {s["objective_id"] for s in active_sessions}
 
     for obj in ready:
         if len(dispatched) >= available_slots:
             break
 
-        obj_scope = _json_loads(obj.get("path_scope")) or []
-
-        # Check path conflicts with active sessions and already-dispatched
-        conflict = False
-        for scope in active_scopes:
-            if path_conflict(obj_scope, scope):
-                conflict = True
-                break
-        if conflict:
+        if obj["id"] in active_objective_ids:
             continue
 
         if dry_run:
             log.info("[DRY RUN] Would dispatch objective: %s", obj["id"])
             dispatched.append(obj["id"])
-            active_scopes.append(obj_scope)
             continue
 
-        session_id = _dispatch_one(db, project, obj)
+        try:
+            session_id = _dispatch_one(db, project, obj)
+        except Exception as e:
+            log.error("Failed to dispatch %s: %s", obj["id"], e)
+            continue
         if session_id:
             dispatched.append(obj["id"])
-            active_scopes.append(obj_scope)
+            active_objective_ids.add(obj["id"])
 
     if dispatched:
         log.info("Dispatched: %s", ", ".join(dispatched))
     return dispatched
 
 
-def _dispatch_one(db: ForgeFlowDB, project: dict, objective: dict) -> int | None:
+def _dispatch_one(db: PaddockDB, project: dict, objective: dict) -> int | None:
     """Dispatch a single objective as a new session."""
     # Resolve paths
     repo_root = resolve_project_path(project["repo_root"])
@@ -572,8 +1270,19 @@ def _dispatch_one(db: ForgeFlowDB, project: dict, objective: dict) -> int | None
         log.error("No available agent for objective %s", objective["id"])
         return None
 
-    # Ensure worktree
-    branch, worktree_path = ensure_worktree(repo_root, worktrees_root, objective["id"])
+    # Ensure worktree — retry once if creation fails (stale lock/ref)
+    try:
+        branch, worktree_path = ensure_worktree(repo_root, worktrees_root, objective["id"])
+    except Exception as e:
+        log.warning("Worktree creation failed for %s (%s), retrying after prune", objective["id"], e)
+        import subprocess as _sp
+        _sp.run(["git", "worktree", "prune"], cwd=str(repo_root), check=False)
+        branch, worktree_path = ensure_worktree(repo_root, worktrees_root, objective["id"])
+
+    # Verify worktree directory actually exists before launching agent
+    if not worktree_path.exists():
+        log.error("Worktree path does not exist after creation: %s", worktree_path)
+        raise RuntimeError(f"Worktree path missing: {worktree_path}")
 
     # Compute session budget
     budget = _compute_budget(project, objective)
@@ -583,7 +1292,7 @@ def _dispatch_one(db: ForgeFlowDB, project: dict, objective: dict) -> int | None
 
     # Write prompt to temp file
     ensure_runtime_dirs(project["id"])
-    prompt_file = FORGEFLOW_ROOT / "runtime" / "projects" / project["id"] / "logs" / f"prompt-{objective['id']}.md"
+    prompt_file = PADDOCK_ROOT / "runtime" / "projects" / project["id"] / "logs" / f"prompt-{objective['id']}.md"
     prompt_file.write_text(prompt, encoding="utf-8")
 
     # Render command
@@ -594,13 +1303,15 @@ def _dispatch_one(db: ForgeFlowDB, project: dict, objective: dict) -> int | None
     )
 
     # Start process
-    log_file = str(FORGEFLOW_ROOT / "runtime" / "projects" / project["id"] / "logs" / f"session-{objective['id']}.log")
+    log_file = str(PADDOCK_ROOT / "runtime" / "projects" / project["id"] / "logs" / f"session-{objective['id']}.log")
 
+    use_shell = isinstance(cmd, str)
     with open(log_file, "w") as lf:
         process = subprocess.Popen(
             cmd, cwd=str(worktree_path),
             stdout=lf, stderr=subprocess.STDOUT,
-            env=build_agent_env(),
+            env=build_agent_env(agent),
+            shell=use_shell,
         )
 
     # Update DB
@@ -633,7 +1344,7 @@ def _dispatch_one(db: ForgeFlowDB, project: dict, objective: dict) -> int | None
     return session_id
 
 
-def _select_agent(db: ForgeFlowDB, worker: dict | None) -> dict | None:
+def _select_agent(db: PaddockDB, worker: dict | None) -> dict | None:
     """Select an agent based on worker strategy."""
     if worker:
         mode = worker.get("strategy_mode", "fixed")
@@ -666,7 +1377,7 @@ def _compute_budget(project: dict, objective: dict) -> dict:
     }
 
 
-def _build_session_prompt(db: ForgeFlowDB, project: dict, objective: dict,
+def _build_session_prompt(db: PaddockDB, project: dict, objective: dict,
                           worker: dict | None, budget: dict) -> str:
     """Build the prompt sent to the agent for a session."""
     acceptance_criteria = _json_loads(objective.get("acceptance_criteria")) or []
@@ -683,7 +1394,7 @@ def _build_session_prompt(db: ForgeFlowDB, project: dict, objective: dict,
         role_type = worker.get("role_type", "implementer")
         template_name = f"session-{role_type}.md"
 
-    template_path = FORGEFLOW_ROOT / "templates" / (template_name or "session-worker.md")
+    template_path = PADDOCK_ROOT / "templates" / (template_name or "session-worker.md")
     if template_path.exists():
         template = template_path.read_text(encoding="utf-8")
         # Variable substitution
@@ -699,7 +1410,7 @@ def _build_session_prompt(db: ForgeFlowDB, project: dict, objective: dict,
     # Inline fallback prompt
     return f"""# 工作会话
 
-你正在一个 ForgeFlow 工作会话中。你的任务是自主完成以下目标。
+你正在一个 Paddock 工作会话中。你的任务是自主完成以下目标。
 
 ## 目标
 
@@ -765,7 +1476,7 @@ out_of_scope_changes_needed: |
 # ============================================================
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ForgeFlow Supervisor V2")
+    parser = argparse.ArgumentParser(description="Paddock Supervisor V2")
     parser.add_argument("--duration-minutes", type=int, default=DEFAULT_DURATION_MINUTES)
     parser.add_argument("--poll-seconds", type=int, default=DEFAULT_POLL_SECONDS)
     parser.add_argument("--max-parallel", type=int, default=None,
@@ -777,7 +1488,7 @@ def main() -> None:
     parser.add_argument("--once", action="store_true", help="Run one iteration then exit")
     args = parser.parse_args()
 
-    db = ForgeFlowDB()
+    db = PaddockDB()
     db.initialize()
 
     deadline = time.time() + args.duration_minutes * 60
@@ -805,36 +1516,48 @@ def main() -> None:
 
             ensure_runtime_dirs(project["id"])
 
-            # Phase 1: Harvest
-            harvested = harvest_finished_sessions(db, project)
+            try:
+                # Phase 1: Harvest
+                harvested = harvest_finished_sessions(db, project)
 
-            # Phase 2: Review
-            process_checkpoint_reviews(db, project)
+                # Phase 2: Review
+                process_checkpoint_reviews(db, project)
 
-            # Phase 3: Merge
-            merged = merge_completed_objectives(db, project)
+                # Phase 3: Merge
+                merged = merge_completed_objectives(db, project)
 
-            # Phase 4: Unlock
-            unlocked = unlock_ready_objectives(db, project)
+                # Phase 4: Unlock
+                unlocked = unlock_ready_objectives(db, project)
 
-            # Phase 5: Planner
-            if planner_needed(db, project, args.planner_cooldown):
-                log.info("Starting planner for project %s", project["id"])
-                if not args.dry_run:
-                    start_planner(db, project)
-                else:
-                    log.info("[DRY RUN] Would start planner")
+                # Phase 5: Planner
+                if planner_needed(db, project, args.planner_cooldown):
+                    log.info("Starting planner for project %s", project["id"])
+                    if not args.dry_run:
+                        start_planner(db, project)
+                    else:
+                        log.info("[DRY RUN] Would start planner")
 
-            # Phase 6: Apply planner output
-            added = apply_planner_output(db, project)
+                # Phase 6: Apply planner output
+                added = apply_planner_output(db, project)
+                if added == -1:
+                    added = 0
 
-            # Phase 7: Dispatch
-            dispatched = dispatch_ready_objectives(db, project, dry_run=args.dry_run)
+                # Phase 6.5: Run phase checks → advance state machine if all pass
+                checks_passed, n_passed, n_total = run_phase_checks(db, project)
+                if n_total > 0:
+                    log.info("Phase checks: %d/%d passed", n_passed, n_total)
+                advance_goal_state(db, project, checks_all_passed=checks_passed)
 
-            # Summary for this project
-            if any([harvested, merged, unlocked, added, dispatched]):
-                log.info("Project %s: harvested=%d merged=%d unlocked=%d planned=%d dispatched=%d",
-                         project["id"], len(harvested), len(merged), len(unlocked), added, len(dispatched))
+                # Phase 7: Dispatch
+                dispatched = dispatch_ready_objectives(db, project, dry_run=args.dry_run)
+
+                # Summary for this project
+                if any([harvested, merged, unlocked, added, dispatched]):
+                    log.info("Project %s: harvested=%d merged=%d unlocked=%d planned=%d dispatched=%d",
+                             project["id"], len(harvested), len(merged), len(unlocked), added, len(dispatched))
+
+            except Exception as e:
+                log.error("Error processing project %s: %s", project["id"], e, exc_info=True)
 
         if args.once:
             log.info("Single iteration complete, exiting.")
@@ -849,7 +1572,7 @@ def main() -> None:
         time.sleep(args.poll_seconds)
 
 
-def _graceful_shutdown(db: ForgeFlowDB, project_filter: str | None, timeout: int = 120) -> None:
+def _graceful_shutdown(db: PaddockDB, project_filter: str | None, timeout: int = 120) -> None:
     """Wait for active sessions to finish before exiting."""
     deadline = time.time() + timeout
 

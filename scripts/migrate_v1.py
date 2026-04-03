@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Migrate ForgeFlow V1 data (YAML/JSONL files) into V2 SQLite database.
+Migrate Paddock V1 data (YAML/JSONL files) into V2 SQLite database.
 
 Reads:
 - projects/*.yaml → projects table
 - runtime/projects/*/tasks.yaml → objectives table
 - runtime/projects/*/runs/*.json → sessions table
 - runtime/projects/*/runs/events.jsonl → events table
-- .forgeflow/project.yaml → goals/milestones/phases tables
+- .paddock/project.yaml → goals/milestones/phases tables
 
 Usage:
     python scripts/migrate_v1.py [--project huanjie-2] [--dry-run]
@@ -23,8 +23,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from forgeflow.db import ForgeFlowDB
-from forgeflow.config import DB_PATH, FORGEFLOW_ROOT
+from paddock.db import PaddockDB
+from paddock.config import DB_PATH, PADDOCK_ROOT
 
 
 def load_yaml(path: Path) -> dict:
@@ -47,7 +47,7 @@ def load_jsonl(path: Path) -> list[dict]:
     return rows
 
 
-def migrate_project(db: ForgeFlowDB, project_config_path: Path, dry_run: bool = False) -> None:
+def migrate_project(db: PaddockDB, project_config_path: Path, dry_run: bool = False) -> None:
     """Migrate a single project from V1 YAML to V2 SQLite."""
     config = load_yaml(project_config_path)
     slug = config.get("slug", project_config_path.stem)
@@ -77,7 +77,7 @@ def migrate_project(db: ForgeFlowDB, project_config_path: Path, dry_run: bool = 
         _migrate_goals(db, slug, meta, dry_run)
 
     # 3. Tasks → Objectives
-    runtime_root = Path(config.get("runtime_root", FORGEFLOW_ROOT / "runtime" / "projects" / slug))
+    runtime_root = Path(config.get("runtime_root", PADDOCK_ROOT / "runtime" / "projects" / slug))
     tasks_path = runtime_root / "tasks.yaml"
     tasks_data = load_yaml(tasks_path)
     tasks = tasks_data.get("tasks", [])
@@ -188,7 +188,7 @@ def migrate_project(db: ForgeFlowDB, project_config_path: Path, dry_run: bool = 
     print(f"  Events: {event_count} migrated")
 
 
-def _migrate_goals(db: ForgeFlowDB, project_id: str, meta: dict, dry_run: bool) -> None:
+def _migrate_goals(db: PaddockDB, project_id: str, meta: dict, dry_run: bool) -> None:
     """Migrate goal management from project meta YAML."""
     # Try v2 structure first
     gm = meta.get("goal_management_v2") or meta.get("goal_management")
@@ -253,14 +253,14 @@ def _migrate_goals(db: ForgeFlowDB, project_id: str, meta: dict, dry_run: bool) 
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Migrate ForgeFlow V1 data to V2 SQLite.")
+    parser = argparse.ArgumentParser(description="Migrate Paddock V1 data to V2 SQLite.")
     parser.add_argument("--project", type=str, default=None, help="Migrate specific project (default: all)")
     parser.add_argument("--db", type=str, default=str(DB_PATH), help="Database file path")
     parser.add_argument("--dry-run", action="store_true", help="Print what would be done without writing")
     parser.add_argument("--seed-agents", action="store_true", help="Also seed default agents/workers")
     args = parser.parse_args()
 
-    db = ForgeFlowDB(args.db)
+    db = PaddockDB(args.db)
     db.initialize()
     print(f"Database: {args.db}")
 
@@ -269,7 +269,7 @@ def main() -> None:
         seed_default_agents(db)
         seed_default_workers(db)
 
-    projects_dir = FORGEFLOW_ROOT / "projects"
+    projects_dir = PADDOCK_ROOT / "projects"
     if args.project:
         config_path = projects_dir / f"{args.project}.yaml"
         if not config_path.exists():

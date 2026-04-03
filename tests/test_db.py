@@ -1,4 +1,4 @@
-"""Tests for forgeflow.db module."""
+"""Tests for paddock.db module."""
 from __future__ import annotations
 
 import json
@@ -10,13 +10,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from forgeflow.db import ForgeFlowDB
+from paddock.db import PaddockDB
 
 
-class TestForgeFlowDB(unittest.TestCase):
+class TestPaddockDB(unittest.TestCase):
     def setUp(self) -> None:
         self.db_path = Path(tempfile.mktemp(suffix=".db"))
-        self.db = ForgeFlowDB(self.db_path)
+        self.db = PaddockDB(self.db_path)
         self.db.initialize()
 
     def tearDown(self) -> None:

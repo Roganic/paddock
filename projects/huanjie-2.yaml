@@ -1,9 +1,9 @@
 slug: huanjie-2
 name: 幻界 2.0
-repo_root: ../幻界2.0
-worktrees_root: ../幻界2.0-worktrees
+repo_root: ../huanjie-2
+worktrees_root: ../huanjie-2-wt
 runtime_root: runtime/projects/huanjie-2
-project_meta_path: ../幻界2.0/.forgeflow/project.yaml
+project_meta_path: ../huanjie-2/.paddock/project.yaml
 integrator_only_patterns:
   - docs/rules-core.md
   - docs/ai-architecture.md
@@ -11,4 +11,4 @@ integrator_only_patterns:
   - README.md
   - AGENTS.md
   - CHECKPOINTS.md
-  - .forgeflow/**
+  - .paddock/**
