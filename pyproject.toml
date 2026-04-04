@@ -1,5 +1,5 @@
 [project]
-name = "paddock"
+name = "paddock-agent"
 version = "0.2.0"
 description = "Multi-agent engineering orchestration framework"
 readme = "README.md"
@@ -29,6 +29,7 @@ dependencies = [
 Homepage = "https://github.com/Roganic/paddock"
 Repository = "https://github.com/Roganic/paddock"
 Issues = "https://github.com/Roganic/paddock/issues"
+PyPI = "https://pypi.org/project/paddock-agent/"
 
 [project.optional-dependencies]
 admin = [
