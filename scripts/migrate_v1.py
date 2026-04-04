@@ -10,7 +10,7 @@ Reads:
 - .paddock/project.yaml → goals/milestones/phases tables
 
 Usage:
-    python scripts/migrate_v1.py [--project huanjie-2] [--dry-run]
+    python scripts/migrate_v1.py [--project my-project] [--dry-run]
 """
 from __future__ import annotations
 

@@ -1142,8 +1142,8 @@ POST   /api/projects/{id}/planner/trigger → 手动触发 Planner
 ```json
 {
     "project": {
-        "id": "huanjie-2",
-        "name": "幻界 2.0",
+        "id": "my-project",
+        "name": "My Project",
         "goal": { "title": "...", "description": "..." },
         "milestone": { "title": "...", "status": "active" },
         "phase": { "title": "...", "status": "active" }

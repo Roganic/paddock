@@ -34,14 +34,10 @@ package-lock.json
 test-*.png
 *.log
 
-# Runtime data (local)
-runtime/*.db
-runtime/*.db-wal
-runtime/*.db-shm
-runtime/*.jsonl
-runtime/health_logs.jsonl
-runtime/projects/*/logs/
+# Runtime — entire directory is local state, never commit
+runtime/
 admin/run/
+admin/backend/build/
 
 # IDE
 .vscode/
@@ -52,18 +48,3 @@ admin/run/
 
 # Backups
 *.bak
-
-# Runtime state files (project-specific, not for version control)
-runtime/projects/*/tasks.yaml
-runtime/projects/*/board.md
-runtime/projects/*/reviews.md
-
-# Legacy V1 runtime artifacts (to be removed after migration)
-runtime/projects/*/dispatch/*
-!runtime/projects/*/dispatch/.gitkeep
-runtime/projects/*/plans/*
-!runtime/projects/*/plans/.gitkeep
-runtime/projects/*/runs/*
-!runtime/projects/*/runs/.gitkeep
-runtime/projects/*/locks/*
-!runtime/projects/*/locks/.gitkeep
