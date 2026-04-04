@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.3.0] - 2026-04-04
+
+### 新增
+- `paddock admin start/stop` — 一条命令启动 Admin dashboard
+- Admin 前后端打包进 Python 包，无需 Node.js 和独立 venv
+- `pip install 'paddock-agent[admin]'` 即可使用完整功能
+
+### 变更
+- README 重写，反映 CLI 用法和 pip install 安装方式
+
 ## [0.2.0] - 2026-04-04
 
 ### 新增
