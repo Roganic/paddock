@@ -1,25 +1,73 @@
 """Paddock configuration management."""
 from __future__ import annotations
 
+import importlib.resources
 import os
 from pathlib import Path
 
 
-def _detect_root() -> Path:
-    """Detect Paddock root directory."""
+def _detect_workspace() -> Path:
+    """Detect the Paddock workspace directory (runtime state lives here).
+
+    Resolution order:
+    1. PADDOCK_ROOT env var  — explicit override
+    2. Current working directory — standard 'paddock init' workspace
+    """
     env = os.environ.get("PADDOCK_ROOT")
     if env:
         return Path(env).resolve()
-    # Walk up from this file: paddock/config.py -> Paddock/
+    return Path.cwd()
+
+
+def _detect_package_root() -> Path:
+    """Detect the installed package root (source tree or site-packages).
+
+    Used only for scripts/ resolution when running from source.
+    Not needed after CLI migration is complete.
+    """
     return Path(__file__).resolve().parent.parent
 
 
-PADDOCK_ROOT = _detect_root()
+def _get_templates_dir() -> Path:
+    """Locate the templates directory.
+
+    - When installed via pip: use importlib.resources to find package data
+    - When running from source tree: fall back to repo templates/
+    """
+    try:
+        # Python 3.9+: importlib.resources.files
+        ref = importlib.resources.files("paddock") / "templates"
+        # Materialise to a real path (works for both zip and directory installs)
+        with importlib.resources.as_file(ref) as p:
+            if p.exists():
+                return p
+    except (TypeError, FileNotFoundError):
+        pass
+    # Fallback: source tree layout  paddock/config.py → repo root → templates/
+    src_templates = _detect_package_root() / "templates"
+    if src_templates.exists():
+        return src_templates
+    raise FileNotFoundError(
+        "Cannot locate Paddock templates directory. "
+        "Set PADDOCK_ROOT or reinstall the package."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Public path constants
+# ---------------------------------------------------------------------------
+
+# Workspace root — where runtime/, projects/ live (set by user / paddock init)
+PADDOCK_ROOT = _detect_workspace()
+
+# Package root — only used for scripts/ lookup when running from source
+_PACKAGE_ROOT = _detect_package_root()
+
 DB_PATH = PADDOCK_ROOT / os.environ.get("PADDOCK_DB", "runtime/paddock.db")
-TEMPLATES_DIR = PADDOCK_ROOT / "templates"
+TEMPLATES_DIR = _get_templates_dir()
 RUNTIME_DIR = PADDOCK_ROOT / "runtime"
 PROJECTS_DIR = PADDOCK_ROOT / "projects"
-SCRIPTS_DIR = PADDOCK_ROOT / "scripts"
+SCRIPTS_DIR = _PACKAGE_ROOT / "scripts"
 
 # Supervisor defaults
 DEFAULT_POLL_SECONDS = int(os.environ.get("PADDOCK_POLL_SECONDS", "20"))
