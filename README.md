@@ -4,13 +4,26 @@
 
 > 你睡觉的时候，Paddock 在帮你 merge PR。
 
+[![PyPI](https://img.shields.io/pypi/v/paddock-agent)](https://pypi.org/project/paddock-agent/)
+[![Python](https://img.shields.io/pypi/pyversions/paddock-agent)](https://pypi.org/project/paddock-agent/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 ---
 
 ## 是什么
 
-Paddock 是一个让 AI agent 能够可靠参与真实工程项目的控制平面。它解决的不是"怎么调用 agent"，而是"agent 调用之后怎么不乱、不冲突、不失控、能交付"。
+AI 编码助手已经能独立完成复杂编程任务。但在真实工程项目中，"调用一次 agent"远远不够：
+
+- **任务太多**：一个功能迭代可能涉及十几个相互依赖的子任务
+- **并发风险**：多个 agent 同时修改同一个仓库，冲突如何处理？
+- **质量控制**：agent 完成的工作如何验收？谁来 review？谁来 merge？
+- **失控风险**：agent 跑偏了怎么办？修改了不该改的文件怎么办？
+- **持续性**：任务需要跑几个小时甚至过夜，如何保证稳定运转？
+
+Paddock 是解决这些问题的工程控制平面。它不关心"怎么调用 agent"，而是关心"agent 调用之后怎么不乱、不冲突、不失控、能交付"。
 
 核心能力：
+
 - **多 agent 并发调度**：依赖图驱动，自动解锁，路径冲突检测
 - **Git worktree 隔离**：每个任务独立分支，自动 merge，互不干扰
 - **结构化工作层次**：Goal → Milestone → Phase → Objective，Planner 自动拆解
@@ -18,83 +31,76 @@ Paddock 是一个让 AI agent 能够可靠参与真实工程项目的控制平�
 - **三层失败恢复**：自动重试 → 自动扩展 scope → 人工升级
 - **完整可观测性**：事件日志、session 日志、Admin dashboard
 
-支持的 agent runtime：Claude Code、OpenAI Codex、Kimi CLI，以及任何接受 prompt 文件的命令行工具。
+支持的 agent：Claude Code、OpenAI Codex、Kimi CLI，以及任何接受 prompt 文件的命令行工具。
+
+---
+
+## 安装
+
+```bash
+pip install paddock-agent
+
+# 包含 Admin dashboard
+pip install 'paddock-agent[admin]'
+```
 
 ---
 
 ## 快速开始
 
-### 环境要求
-
-- Python 3.10+
-- Git
-- 至少一个 AI agent CLI（如 `claude`、`codex`、`kimi`）
-
-### 安装
+**1. 初始化工作空间**
 
 ```bash
-git clone https://github.com/Roganic/paddock.git
-cd paddock
-pip install -e .
+mkdir ~/paddock-workspace && cd ~/paddock-workspace
+paddock init
 ```
 
-### 接入一个项目
-
-**1. 在项目仓库中创建配置文件**
+**2. 注册你的项目**
 
 ```bash
-mkdir -p your-project/.paddock
-cat > your-project/.paddock/project.yaml << 'EOF'
-name: My Project
-description: 项目描述
-EOF
+paddock project add ~/code/my-project
+# 自动生成 projects/my-project.yaml，推断 repo_root 和 worktrees_root
 ```
 
-**2. 在 Paddock 中注册项目**
+**3. 在 Admin dashboard 设置 Goal**
 
 ```bash
-cp projects/example.yaml projects/my-project.yaml
-# 编辑 my-project.yaml，修改 repo_root、worktrees_root 等路径
-```
-
-**3. 初始化数据库并设置 Goal**
-
-```bash
-export PADDOCK_PROJECT=my-project
-python scripts/init_db.py
-# 在 Admin dashboard 中添加 Goal 和 Milestone
+paddock admin start
+# 打开 http://127.0.0.1:8100，添加 Goal 和 Milestone
 ```
 
 **4. 启动 Supervisor**
 
 ```bash
-export PADDOCK_PROJECT=my-project
-python scripts/supervisor_v2.py --duration-minutes 120
+paddock supervisor start
 ```
 
-**5. 启动 Admin Dashboard（可选）**
-
-```bash
-export PADDOCK_PROJECT=my-project
-bash admin/scripts/start.sh
-# 访问 http://127.0.0.1:4174
-```
-
-### 环境变量
-
-| 变量 | 说明 | 默认值 |
-|------|------|--------|
-| `PADDOCK_PROJECT` | 项目 slug（必填） | 无，必须设置 |
-| `PADDOCK_ROOT` | Paddock 根目录 | 自动检测 |
-| `PADDOCK_PROXY` | agent 子进程使用的代理，如 `http://127.0.0.1:7897` | 不设置代理 |
-| `PADDOCK_NO_PROXY` | 代理排除列表 | `localhost,127.0.0.1,::1` |
-| `PADDOCK_POLL_SECONDS` | Supervisor 轮询间隔（秒） | `20` |
-| `PADDOCK_PLANNER_COOLDOWN` | Planner 触发冷却时间（秒） | `300` |
-| `PADDOCK_LOG_LEVEL` | 日志级别 | `INFO` |
+就这些。Supervisor 会自动规划、调度 agent、review、merge，你只需要偶尔查看 dashboard。
 
 ---
 
-## 架构概览
+## 命令参考
+
+```bash
+paddock init [dir]                    # 初始化工作空间
+paddock project add <path>            # 注册项目（自动推断配置）
+paddock project list                  # 列出所有项目
+
+paddock supervisor start              # 启动调度循环
+paddock supervisor start -p my-proj   # 只处理指定项目
+paddock supervisor status             # 查看活跃 session
+
+paddock planner --project my-proj     # 手动触发一次规划
+
+paddock admin start                   # 启动 dashboard（需要 [admin]）
+paddock admin start --port 9000       # 指定端口
+
+paddock version                       # 查看版本
+```
+
+---
+
+## 架构
 
 ```
 ┌─────────────────────────────────────┐
@@ -104,7 +110,7 @@ bash admin/scripts/start.sh
 ├─────────────────────────────────────┤
 │  Phase         里程碑内的工作阶段     │
 ├─────────────────────────────────────┤
-│  Objective     分配给 agent 的任务    │  ← Planner 生成
+│  Objective     分配给 agent 的任务    │  ← Planner 自动生成
 ├─────────────────────────────────────┤
 │  Session       单次 agent 执行过程    │  ← Supervisor 调度
 ├─────────────────────────────────────┤
@@ -112,53 +118,85 @@ bash admin/scripts/start.sh
 └─────────────────────────────────────┘
 ```
 
-Supervisor 每 20 秒运行一次七阶段循环：Harvest → Review → Merge → Unlock → Planner → Apply → Dispatch。
+Supervisor 每 20 秒运行一次七阶段循环：
 
-详细架构文档见 [docs/PADDOCK_OVERVIEW.md](docs/PADDOCK_OVERVIEW.md)。
+**Harvest → Review → Merge → Unlock → Planner → Apply → Dispatch**
+
+每个 Objective 在独立的 git worktree + 分支上执行，agent 可以在一次 Session 中自主迭代多个 commit，直到验收标准满足或预算耗尽。
+
+---
+
+## 接入新 Agent
+
+在 Admin dashboard 的 Agents 页面添加，或直接编辑数据库。任何接受 prompt 文件的命令行工具都可以接入：
+
+```yaml
+id: my-agent
+cli_command: my-agent-cli
+command_template: my-agent-cli --prompt {prompt_file} --dir {worktree}
+```
+
+Agent 需要遵守的协议：在 stdout 输出结构化的 `---SESSION_SUMMARY---` 块，Supervisor 据此判断成功/失败/重试。详见 [templates/session-worker.md](paddock/templates/session-worker.md)。
+
+---
+
+## 环境变量
+
+| 变量 | 说明 | 默认值 |
+|------|------|--------|
+| `PADDOCK_ROOT` | 工作空间目录 | 当前目录 |
+| `PADDOCK_DB` | 数据库路径 | `runtime/paddock.db` |
+| `PADDOCK_PROXY` | agent 子进程代理，如 `http://127.0.0.1:7897` | 不设置 |
+| `PADDOCK_POLL_SECONDS` | Supervisor 轮询间隔（秒） | `20` |
+| `PADDOCK_PLANNER_COOLDOWN` | Planner 触发冷却时间（秒） | `300` |
+| `PADDOCK_LOG_LEVEL` | 日志级别 | `INFO` |
+
+---
+
+## 与其他框架的对比
+
+| 能力 | Paddock | OpenHands | autoresearch | Slock.ai |
+|------|---------|-----------|-------------|----------|
+| 多 agent 并发 | ✓ 依赖图调度 | ✗ 顺序 | ✗ 单 agent | ✓ 频道路由 |
+| Git worktree 隔离 | ✓ 自动管理 | ✗ | ✗ | ✗ |
+| 自动 merge | ✓ | ✗ | ✗ | ✗ |
+| 任务依赖图 | ✓ | ✗ | ✗ | ✗ |
+| Session budget 控制 | ✓ commit+时间 | ✗ | ✓ 固定时间 | ✗ |
+| 三层失败恢复 | ✓ | ✗ | ✓ git revert | ✗ |
+| 多项目支持 | ✓ | ✗ | ✗ | ✗ |
+| 无人值守过夜 | ✓ | ✗ | ✓ | ✗ |
+| 人机实时交互 | ✗ 批处理 | ✓ | ✗ | ✓ |
+
+Paddock 的定位是**无人值守的工程交付**，不是聊天协作。详细对比见 [docs/PADDOCK_OVERVIEW.md](docs/PADDOCK_OVERVIEW.md)。
 
 ---
 
 ## 项目结构
 
 ```
-paddock/          核心包（config、db、utils）
-scripts/            Supervisor、Planner 等调度脚本
-templates/          agent prompt 模板
-projects/           项目配置文件（.yaml）
-admin/
-  backend/          只读 API（FastAPI）
-  frontend/         Dashboard（React + Vite）
-runtime/            运行时状态（不提交到 git）
-tests/              框架自身测试
+paddock/            核心包（config、db、utils、cli）
+paddock/admin/      Admin 后端（FastAPI）
+paddock/templates/  Agent prompt 模板
+scripts/            Supervisor、Planner 调度脚本
+projects/           项目配置示例
+tests/              框架测试
 ```
 
 ---
 
-## 接入新的 Agent
+## 开发
 
-在数据库 `agents` 表中添加一条记录，或在项目配置中声明：
-
-```yaml
-agents:
-  - id: my-agent
-    cli_command: my-agent-cli
-    command_template: my-agent-cli --prompt {prompt_file} --dir {worktree}
-    description: My custom agent
+```bash
+git clone https://github.com/Roganic/paddock.git
+cd paddock
+pip install -e ".[dev,admin]"
+pytest tests/
 ```
 
-Agent 需要遵守的协议：
-1. 读取 `{prompt_file}` 作为任务描述
-2. 在 `{worktree}` 目录下工作（已是独立 git 分支）
-3. 完成后在 stdout 输出 `---SESSION_SUMMARY---` 块（格式见 [templates/session-worker.md](templates/session-worker.md)）
-
----
-
-## 示例项目
-
-[幻界 2.0](docs/PADDOCK_OVERVIEW.md#六示例项目幻界-20)：一个 AI 驱动的 TRPG 游戏主持系统，~36,500 行代码，264 个测试，12 个并发 worktree，是 Paddock 的第一个完整验证项目。
+详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ---
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) © Paddock Contributors

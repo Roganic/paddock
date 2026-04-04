@@ -19,9 +19,11 @@ app = typer.Typer(
 
 project_app = typer.Typer(help="Manage projects.", no_args_is_help=True)
 supervisor_app = typer.Typer(help="Control the supervisor loop.", no_args_is_help=True)
+admin_app = typer.Typer(help="Admin dashboard.", no_args_is_help=True)
 
 app.add_typer(project_app, name="project")
 app.add_typer(supervisor_app, name="supervisor")
+app.add_typer(admin_app, name="admin")
 
 
 # ---------------------------------------------------------------------------
@@ -303,6 +305,57 @@ def planner(
         subprocess.run(cmd, cwd=str(root), check=True)
     except subprocess.CalledProcessError as e:
         raise typer.Exit(e.returncode)
+
+
+# ---------------------------------------------------------------------------
+# paddock admin
+# ---------------------------------------------------------------------------
+
+@admin_app.command("start")
+def admin_start(
+    host: Annotated[str, typer.Option(help="Bind host")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(help="Bind port")] = 8100,
+):
+    """Start the admin dashboard (requires paddock-agent[admin])."""
+    try:
+        import uvicorn
+    except ImportError:
+        typer.echo(
+            "[error] Admin dependencies not installed.\n"
+            "Run: pip install 'paddock-agent[admin]'",
+            err=True,
+        )
+        raise typer.Exit(1)
+
+    root = _require_workspace()
+
+    typer.echo(f"Starting Paddock Admin at http://{host}:{port}")
+    typer.echo("Press Ctrl+C to stop.")
+
+    import os
+    os.environ.setdefault("PADDOCK_ROOT", str(root))
+
+    from paddock.admin.server import create_app
+    uvicorn.run(create_app(), host=host, port=port)
+
+
+@admin_app.command("stop")
+def admin_stop():
+    """Stop the admin dashboard (if running in background)."""
+    root = _require_workspace()
+    pid_file = root / "runtime" / "admin.pid"
+    if not pid_file.exists():
+        typer.echo("Admin dashboard is not running.")
+        return
+    import signal as _signal
+    pid = int(pid_file.read_text().strip())
+    try:
+        os.kill(pid, _signal.SIGTERM)
+        pid_file.unlink()
+        typer.echo(f"Stopped admin dashboard (pid={pid})")
+    except ProcessLookupError:
+        pid_file.unlink(missing_ok=True)
+        typer.echo("Admin dashboard was not running.")
 
 
 # ---------------------------------------------------------------------------
