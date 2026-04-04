@@ -1,0 +1,24 @@
+# Paddock 项目配置示例
+# 复制此文件并重命名为 <your-project-slug>.yaml
+# 该文件会被 .gitignore 自动忽略（仅 example.yaml 进入版本控制）
+
+slug: my-project
+name: 我的项目
+
+# 被管理项目的 git 仓库路径（相对路径或绝对路径）
+repo_root: ../my-project
+
+# worktree 存放目录（Paddock 为每个 Objective 创建独立分支）
+worktrees_root: ../my-project-wt
+
+# 以下字段为可选 -----------------------------------------------------------
+
+# 运行时状态目录（默认：runtime/projects/<slug>/）
+# runtime_root: runtime/projects/my-project
+
+# 仅允许 integrator 角色修改的文件（glob 格式）
+# integrator_only_patterns:
+#   - README.md
+#   - AGENTS.md
+#   - CHECKPOINTS.md
+#   - docs/architecture.md

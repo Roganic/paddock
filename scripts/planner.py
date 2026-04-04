@@ -195,7 +195,6 @@ def _read_project_context(repo_root: Path) -> str:
         "README.md",
         "AGENTS.md",
         "CHECKPOINTS.md",
-        ".paddock/project.yaml",
     ]
     parts = []
     for filename in context_files:

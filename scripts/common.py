@@ -48,7 +48,6 @@ class ProjectContext:
     worktrees_root: Path
     runtime_root: Path
     project_config_path: Path
-    project_meta_path: Path | None
     integrator_only_patterns: list[str]
 
 
@@ -79,9 +78,6 @@ def load_project_context(project_slug: str | None = None) -> ProjectContext:
     repo_root = Path(config["repo_root"]).resolve()
     worktrees_root = Path(config["worktrees_root"]).resolve()
     runtime_root = Path(config.get("runtime_root", RUNTIME_PROJECTS_DIR / slug)).resolve()
-    project_meta_path = None
-    if config.get("project_meta_path"):
-        project_meta_path = Path(config["project_meta_path"]).resolve()
 
     patterns = list(DEFAULT_INTEGRATOR_ONLY_PATTERNS)
     patterns.extend(config.get("integrator_only_patterns", []))
@@ -93,7 +89,6 @@ def load_project_context(project_slug: str | None = None) -> ProjectContext:
         worktrees_root=worktrees_root,
         runtime_root=runtime_root,
         project_config_path=config_path,
-        project_meta_path=project_meta_path,
         integrator_only_patterns=patterns,
     )
 
@@ -320,14 +315,11 @@ def relative_runtime_path(path: Path) -> str:
 
 
 def project_read_paths() -> list[Path]:
-    paths = [
+    return [
         CONTEXT.repo_root / "README.md",
         CONTEXT.repo_root / "AGENTS.md",
         CONTEXT.repo_root / "CHECKPOINTS.md",
     ]
-    if CONTEXT.project_meta_path and CONTEXT.project_meta_path.exists():
-        paths.append(CONTEXT.project_meta_path)
-    return paths
 
 
 def matches_scope(path: str, patterns: list[str]) -> bool:
