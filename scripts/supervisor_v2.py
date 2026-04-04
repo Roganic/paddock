@@ -19,8 +19,10 @@ import logging
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -1475,6 +1477,125 @@ out_of_scope_changes_needed: |
 # Main loop
 # ============================================================
 
+def _process_one_project(
+    db: PaddockDB,
+    project: dict,
+    planner_cooldown: int,
+    dry_run: bool,
+    log_lock: Lock,
+) -> None:
+    """Run one full supervisor iteration for a single project.
+
+    Designed to be called from a ThreadPoolExecutor worker — each project
+    gets its own thread so slow LLM calls or subprocess waits in one project
+    don't block others.
+
+    # TODO(asyncio): Replace ThreadPoolExecutor with asyncio.gather() once the
+    # internal blocking calls are migrated:
+    #   - process_checkpoint_reviews → async HTTP (httpx AsyncClient)
+    #   - start_planner / dispatch → asyncio.create_subprocess_exec
+    #   - PaddockDB → aiosqlite (or run_in_executor for SQLite)
+    # At that point this function becomes: async def _process_one_project(...)
+    # and the executor wrapper in _run_one_iteration can be removed.
+    """
+    ensure_runtime_dirs(project["id"])
+
+    # Phase 1: Harvest finished sessions
+    harvested = harvest_finished_sessions(db, project)
+
+    # Phase 2: Review checkpoints
+    # TODO(asyncio): This calls an LLM synchronously and is the main blocking
+    # hotspot. High-priority candidate for async migration.
+    process_checkpoint_reviews(db, project)
+
+    # Phase 3: Merge completed objectives
+    merged = merge_completed_objectives(db, project)
+
+    # Phase 4: Unlock ready objectives (dependency graph)
+    unlocked = unlock_ready_objectives(db, project)
+
+    # Phase 5: Trigger planner if needed
+    if planner_needed(db, project, planner_cooldown):
+        with log_lock:
+            log.info("Starting planner for project %s", project["id"])
+        if not dry_run:
+            # TODO(asyncio): start_planner launches a subprocess; replace with
+            # asyncio.create_subprocess_exec so we can await it without blocking.
+            start_planner(db, project)
+        else:
+            log.info("[DRY RUN] Would start planner for %s", project["id"])
+
+    # Phase 6: Apply planner output
+    added = apply_planner_output(db, project)
+    if added == -1:
+        added = 0
+
+    # Phase 6.5: Run phase checks → advance state machine if all pass
+    checks_passed, n_passed, n_total = run_phase_checks(db, project)
+    if n_total > 0:
+        with log_lock:
+            log.info("Project %s phase checks: %d/%d passed", project["id"], n_passed, n_total)
+    advance_goal_state(db, project, checks_all_passed=checks_passed)
+
+    # Phase 7: Dispatch ready objectives to agent sessions
+    # TODO(asyncio): dispatch also launches subprocesses; same migration path
+    # as start_planner above.
+    dispatched = dispatch_ready_objectives(db, project, dry_run=dry_run)
+
+    if any([harvested, merged, unlocked, added, dispatched]):
+        with log_lock:
+            log.info(
+                "Project %s: harvested=%d merged=%d unlocked=%d planned=%d dispatched=%d",
+                project["id"], len(harvested), len(merged), len(unlocked), added, len(dispatched),
+            )
+
+
+def _run_one_iteration(
+    db: PaddockDB,
+    projects: list[dict],
+    planner_cooldown: int,
+    dry_run: bool,
+) -> None:
+    """Process all active projects concurrently using a thread pool.
+
+    Each project runs in its own thread so one slow project (e.g. LLM review
+    taking 30s) doesn't delay others.
+
+    # TODO(asyncio): Replace with:
+    #     await asyncio.gather(*[
+    #         _process_one_project(db, p, planner_cooldown, dry_run)
+    #         for p in projects
+    #     ])
+    # once _process_one_project is fully async.
+    """
+    if not projects:
+        log.warning("No active projects found")
+        return
+
+    if len(projects) == 1:
+        # Fast path: skip thread overhead for single project
+        try:
+            _process_one_project(db, projects[0], planner_cooldown, dry_run, Lock())
+        except Exception as e:
+            log.error("Error processing project %s: %s", projects[0]["id"], e, exc_info=True)
+        return
+
+    # One thread per project — projects are I/O-bound (LLM calls, subprocesses)
+    # so thread-per-project is efficient and avoids GIL contention.
+    log_lock = Lock()  # Prevent interleaved log lines across threads
+    with ThreadPoolExecutor(max_workers=len(projects), thread_name_prefix="paddock-project") as pool:
+        futures = {
+            pool.submit(_process_one_project, db, project, planner_cooldown, dry_run, log_lock): project
+            for project in projects
+        }
+        for future in as_completed(futures):
+            project = futures[future]
+            try:
+                future.result()
+            except Exception as e:
+                log.error("Error processing project %s: %s", project["id"], e, exc_info=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Paddock Supervisor V2")
     parser.add_argument("--duration-minutes", type=int, default=DEFAULT_DURATION_MINUTES)
@@ -1506,58 +1627,12 @@ def main() -> None:
         else:
             projects = db.list_active_projects()
 
-        if not projects:
-            log.warning("No active projects found")
+        # Apply max_parallel override to all projects before dispatching
+        if args.max_parallel is not None:
+            for p in projects:
+                p["max_parallel_sessions"] = args.max_parallel
 
-        for project in projects:
-            # Override max_parallel if specified
-            if args.max_parallel is not None:
-                project["max_parallel_sessions"] = args.max_parallel
-
-            ensure_runtime_dirs(project["id"])
-
-            try:
-                # Phase 1: Harvest
-                harvested = harvest_finished_sessions(db, project)
-
-                # Phase 2: Review
-                process_checkpoint_reviews(db, project)
-
-                # Phase 3: Merge
-                merged = merge_completed_objectives(db, project)
-
-                # Phase 4: Unlock
-                unlocked = unlock_ready_objectives(db, project)
-
-                # Phase 5: Planner
-                if planner_needed(db, project, args.planner_cooldown):
-                    log.info("Starting planner for project %s", project["id"])
-                    if not args.dry_run:
-                        start_planner(db, project)
-                    else:
-                        log.info("[DRY RUN] Would start planner")
-
-                # Phase 6: Apply planner output
-                added = apply_planner_output(db, project)
-                if added == -1:
-                    added = 0
-
-                # Phase 6.5: Run phase checks → advance state machine if all pass
-                checks_passed, n_passed, n_total = run_phase_checks(db, project)
-                if n_total > 0:
-                    log.info("Phase checks: %d/%d passed", n_passed, n_total)
-                advance_goal_state(db, project, checks_all_passed=checks_passed)
-
-                # Phase 7: Dispatch
-                dispatched = dispatch_ready_objectives(db, project, dry_run=args.dry_run)
-
-                # Summary for this project
-                if any([harvested, merged, unlocked, added, dispatched]):
-                    log.info("Project %s: harvested=%d merged=%d unlocked=%d planned=%d dispatched=%d",
-                             project["id"], len(harvested), len(merged), len(unlocked), added, len(dispatched))
-
-            except Exception as e:
-                log.error("Error processing project %s: %s", project["id"], e, exc_info=True)
+        _run_one_iteration(db, projects, args.planner_cooldown, args.dry_run)
 
         if args.once:
             log.info("Single iteration complete, exiting.")
@@ -1565,7 +1640,6 @@ def main() -> None:
 
         if time.time() >= deadline:
             log.info("Duration reached (%dm). Waiting for active sessions...", args.duration_minutes)
-            # Graceful shutdown: wait for active sessions
             _graceful_shutdown(db, args.project, timeout=120)
             break
 
