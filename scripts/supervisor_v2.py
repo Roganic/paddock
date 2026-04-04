@@ -24,7 +24,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+try:
+    import paddock  # noqa: F401 — already installed via pip
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from paddock.config import (
     DEFAULT_DURATION_MINUTES,

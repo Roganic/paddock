@@ -17,7 +17,10 @@ from pathlib import Path
 
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+try:
+    import paddock  # noqa: F401 — already installed via pip
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from paddock.config import (
     PADDOCK_ROOT,

@@ -6,8 +6,11 @@ import argparse
 import sys
 from pathlib import Path
 
-# Add parent to path so we can import paddock package
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+try:
+    import paddock  # noqa: F401 — already installed via pip
+except ImportError:
+    # Running from source tree: add repo root to path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from paddock.db import PaddockDB
 from paddock.config import DB_PATH

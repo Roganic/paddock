@@ -33,7 +33,7 @@ Paddock 是一个让 AI agent 能够可靠参与真实工程项目的控制平�
 ### 安装
 
 ```bash
-git clone https://github.com/your-username/paddock.git
+git clone https://github.com/Roganic/paddock.git
 cd paddock
 pip install -e .
 ```
@@ -53,7 +53,7 @@ EOF
 **2. 在 Paddock 中注册项目**
 
 ```bash
-cp projects/huanjie-2.yaml projects/my-project.yaml
+cp projects/example.yaml projects/my-project.yaml
 # 编辑 my-project.yaml，修改 repo_root、worktrees_root 等路径
 ```
 
