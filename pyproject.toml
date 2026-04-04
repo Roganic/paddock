@@ -22,7 +22,13 @@ classifiers = [
 ]
 dependencies = [
     "PyYAML>=6.0",
+    "typer>=0.12",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Roganic/paddock"
+Repository = "https://github.com/Roganic/paddock"
+Issues = "https://github.com/Roganic/paddock/issues"
 
 [project.optional-dependencies]
 admin = [
@@ -36,9 +42,7 @@ dev = [
 ]
 
 [project.scripts]
-paddock-supervisor = "scripts.supervisor_v2:main"
-paddock-planner    = "scripts.planner:main"
-paddock-init-db    = "scripts.init_db:main"
+paddock = "paddock.cli:app"
 
 [build-system]
 requires = ["setuptools>=61"]
