@@ -48,3 +48,6 @@ admin/backend/build/
 
 # Backups
 *.bak
+
+# Internal design documents (not for public release)
+docs/internal/
