@@ -41,12 +41,14 @@ class TestProjectsAPI(unittest.TestCase):
             "name": "Test Project",
             "repo_root": "../test",
             "worktrees_root": "../test-wt",
+            "base_branch": "trunk",
         }
         r = client.post("/api/v2/projects", json=payload)
         self.assertEqual(r.status_code, 200)
         data = r.json()
         self.assertTrue(data["ok"])
         self.assertEqual(data["project"]["id"], "test-proj")
+        self.assertEqual(data["project"]["base_branch"], "trunk")
 
         # Verify it appears in list
         r = client.get("/api/v2/projects")
@@ -88,7 +90,7 @@ class TestProjectsAPI(unittest.TestCase):
     def test_snapshot_structure(self) -> None:
         client.post("/api/v2/projects", json={
             "id": "test-proj", "name": "Snap Test",
-            "repo_root": "../x", "worktrees_root": "../xwt",
+            "repo_root": "../x", "worktrees_root": "../xwt", "base_branch": "trunk",
         })
         r = client.get("/api/v2/projects/test-proj/snapshot")
         self.assertEqual(r.status_code, 200)
@@ -99,6 +101,7 @@ class TestProjectsAPI(unittest.TestCase):
         self.assertIn("pipeline_state", data)
         self.assertIn("events", data)
         self.assertEqual(data["pipeline_state"], "idle")
+        self.assertEqual(data["project"]["base_branch"], "trunk")
 
 
 class TestAgentsAPI(unittest.TestCase):

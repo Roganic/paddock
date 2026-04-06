@@ -46,8 +46,9 @@ from paddock.utils import (
     branch_has_diff,
     cleanup_worktree,
     ensure_worktree,
+    get_base_branch,
     get_branch_changed_files,
-    get_commits_since_main,
+    get_commits_since_base,
     git_merge_no_ff,
     is_worktree_clean,
     matches_any_pattern,
@@ -131,6 +132,7 @@ def _detect_external_error(log_file: str) -> str | None:
 def harvest_finished_sessions(db: PaddockDB, project: dict) -> list[int]:
     """Check running sessions, harvest those whose process has ended."""
     harvested: list[int] = []
+    base_branch = get_base_branch(project)
     for session in db.get_active_sessions(project["id"]):
         pid = session.get("pid")
         if not pid:
@@ -151,7 +153,7 @@ def harvest_finished_sessions(db: PaddockDB, project: dict) -> list[int]:
         # Scan new commits
         checkpoint_count = 0
         if worktree_path and worktree_path.exists():
-            commits = get_commits_since_main(worktree_path)
+            commits = get_commits_since_base(worktree_path, base_branch=base_branch)
             for commit in commits:
                 # Check if checkpoint already recorded
                 existing = db.list_checkpoints(session["id"])
@@ -313,7 +315,7 @@ def process_checkpoint_reviews(db: PaddockDB, project: dict) -> None:
             log.warning("Objective %s failed: no checkpoints", objective["id"])
             continue
 
-        scope = _json_loads(objective.get("path_scope"))
+        scope = _json_loads(objective.get("path_scope")) or []
         all_approved = True
 
         for cp in checkpoints:
@@ -593,16 +595,14 @@ def _dispatch_correction_session(db: PaddockDB, project: dict, objective: dict,
 def _auto_review_checkpoint(files: list[str], scope: list | None,
                             integrator_only: list[str]) -> tuple[str, str]:
     """Review a single checkpoint. Returns (status, note).
-
-    scope is treated as a hint only — we do NOT reject based on scope violations.
-    Scope violations are auto-expanded by _try_expand_scope before this is called.
-    The only hard rejection is: modifying integrator-only files.
     """
     if not files:
         return "rejected", "Empty commit — no files changed"
 
-    # scope check removed — path_scope is advisory, not a hard gate.
-    # Real protection comes from integrator_only_patterns below.
+    if scope:
+        out_of_scope = [f for f in files if not all_files_in_scope([f], scope)]
+        if out_of_scope:
+            return "rejected", f"Files out of scope: {json.dumps(out_of_scope, ensure_ascii=False)}"
 
     for f in files:
         if matches_any_pattern(f, integrator_only):
@@ -619,6 +619,7 @@ def merge_completed_objectives(db: PaddockDB, project: dict) -> list[str]:
     """Merge done objectives into main."""
     merged: list[str] = []
     repo_root = resolve_project_path(project["repo_root"])
+    base_branch = get_base_branch(project)
 
     for obj in db.list_objectives(project["id"], status=["done"]):
         branch = obj.get("branch")
@@ -626,15 +627,16 @@ def merge_completed_objectives(db: PaddockDB, project: dict) -> list[str]:
             continue
 
         # Already merged check: no diff means already merged
-        if not branch_has_diff(repo_root, branch):
+        if not branch_has_diff(repo_root, branch, base_branch=base_branch):
+            db.update_objective(obj["id"], {"status": "merged", "worktree": None})
             # Clean up worktree
             if obj.get("worktree"):
                 cleanup_worktree(repo_root, obj["worktree"])
             continue
 
-        # Safety: main worktree must be clean
+        # Safety: base branch worktree must be clean
         if not is_worktree_clean(repo_root):
-            log.warning("Main worktree dirty, skipping merge for %s", obj["id"])
+            log.warning("Base branch worktree dirty, skipping merge for %s", obj["id"])
             continue
 
         result = git_merge_no_ff(
@@ -643,6 +645,11 @@ def merge_completed_objectives(db: PaddockDB, project: dict) -> list[str]:
         )
 
         if result["success"]:
+            db.update_objective(obj["id"], {
+                "status": "merged",
+                "worktree": None,
+                "review_feedback": None,
+            })
             db.emit_event(project["id"], "objective_merged", {
                 "objective_id": obj["id"],
                 "commit": result["commit_hash"],
@@ -661,7 +668,7 @@ def merge_completed_objectives(db: PaddockDB, project: dict) -> list[str]:
             # Auto-dispatch an integrator session to resolve the conflict
             # Only escalate to human after MAX_AUTO_RETRIES attempts
             retry_count = int(obj.get("retry_count") or 0)
-            feedback = f"Merge conflict: {error}"
+            feedback = f"Merge conflict against {base_branch}: {error}"
 
             if retry_count < MAX_AUTO_RETRIES:
                 log.info("Merge conflict for %s — dispatching integrator to resolve (attempt %d/%d)",
@@ -699,6 +706,7 @@ def _dispatch_conflict_resolution(db: PaddockDB, project: dict, objective: dict,
     """
     repo_root = resolve_project_path(project["repo_root"])
     worktrees_root = resolve_project_path(project["worktrees_root"])
+    base_branch = get_base_branch(project)
 
     # Use integrator worker for conflict resolution
     worker = db.get_worker("integrator")
@@ -727,7 +735,7 @@ def _dispatch_conflict_resolution(db: PaddockDB, project: dict, objective: dict,
     conflict_files_str = "\n".join(f"- {f}" for f in conflicts)
     prompt = f"""# 合并冲突修复会话
 
-你的任务是解决以下分支合并到 main 时产生的代码冲突。
+你的任务是解决以下分支合并到 {base_branch} 时产生的代码冲突。
 
 ## 冲突信息
 
@@ -737,13 +745,13 @@ def _dispatch_conflict_resolution(db: PaddockDB, project: dict, objective: dict,
 
 ## 操作步骤
 
-1. 执行 `git merge main` 将 main 的最新代码合并进来
+1. 执行 `git merge {base_branch}` 将 {base_branch} 的最新代码合并进来
 2. 对每个冲突文件，解决冲突标记（<<<<<<< / ======= / >>>>>>>）
    - **保留双方的功能**，不要丢弃任何一方的代码
    - 如果两边改了同一个类/函数，合并两边的改动
    - 如果有语义矛盾（如一边删了某个类，另一边引用了它），以引用方为准（补全缺失的定义）
 3. `git add` 所有解决后的文件
-4. `git commit -m "fix: resolve merge conflicts with main"`
+4. `git commit -m "fix: resolve merge conflicts with {base_branch}"`
 5. 验证代码可以正常导入：`python -c "from src.main import app"`
 
 ## 注意
@@ -822,7 +830,7 @@ def unlock_ready_objectives(db: PaddockDB, project: dict) -> list[str]:
         blocked_by: list[str] = []
         for dep_id in deps:
             dep = db.get_objective(dep_id)
-            if not dep or dep["status"] != "done":
+            if not dep or dep["status"] != "merged":
                 all_done = False
                 # If dependency is permanently stuck, escalate downstream too
                 if dep and dep["status"] in ("failed", "needs_review"):

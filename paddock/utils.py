@@ -96,15 +96,22 @@ def is_worktree_clean(cwd: Path) -> bool:
     return not result.stdout.strip()
 
 
-def branch_has_diff(repo_root: Path, branch: str) -> bool:
-    """Check if branch has any diff against main."""
-    result = run_git(["diff", "--name-only", f"main...{branch}"], cwd=repo_root, check=False)
+def get_base_branch(project: dict[str, Any] | None = None) -> str:
+    """Return the configured base branch for a project."""
+    if project and project.get("base_branch"):
+        return str(project["base_branch"])
+    return "main"
+
+
+def branch_has_diff(repo_root: Path, branch: str, base_branch: str = "main") -> bool:
+    """Check if branch has any diff against the configured base branch."""
+    result = run_git(["diff", "--name-only", f"{base_branch}...{branch}"], cwd=repo_root, check=False)
     return bool(result.stdout.strip())
 
 
-def get_branch_changed_files(repo_root: Path, branch: str) -> list[str]:
-    """Get list of files changed in branch relative to main."""
-    result = run_git(["diff", "--name-only", f"main...{branch}"], cwd=repo_root, check=False)
+def get_branch_changed_files(repo_root: Path, branch: str, base_branch: str = "main") -> list[str]:
+    """Get list of files changed in branch relative to the configured base branch."""
+    result = run_git(["diff", "--name-only", f"{base_branch}...{branch}"], cwd=repo_root, check=False)
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
@@ -138,10 +145,10 @@ def git_merge_no_ff(repo_root: Path, branch: str, message: str) -> dict[str, Any
     return {"success": True, "commit_hash": head.stdout.strip()}
 
 
-def get_commits_since_main(worktree_path: Path) -> list[dict[str, str]]:
-    """Get commits in worktree branch that are not in main."""
+def get_commits_since_base(worktree_path: Path, base_branch: str = "main") -> list[dict[str, str]]:
+    """Get commits in worktree branch that are not in the configured base branch."""
     result = run_git(
-        ["log", "main..HEAD", "--format=%H|%s", "--reverse"],
+        ["log", f"{base_branch}..HEAD", "--format=%H|%s", "--reverse"],
         cwd=worktree_path, check=False,
     )
     if result.returncode != 0 or not result.stdout.strip():

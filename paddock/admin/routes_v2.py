@@ -405,6 +405,7 @@ async def get_flow_config(project_id: str) -> dict[str, Any]:
         "max_minutes_per_session": defaults.get("max_minutes_per_session", 30),
         "max_parallel_sessions": project.get("max_parallel_sessions", 2),
         "planner_agent": defaults.get("planner_agent", ""),
+        "base_branch": project.get("base_branch", "main"),
     }
 
 
@@ -423,6 +424,7 @@ async def update_flow_config(project_id: str, payload: dict[str, Any]) -> dict[s
 
     update = {"id": project_id, "name": project["name"],
               "repo_root": project["repo_root"], "worktrees_root": project["worktrees_root"],
+              "base_branch": project.get("base_branch", "main"),
               "session_defaults": session_defaults}
 
     if "max_parallel_sessions" in payload:
@@ -686,6 +688,7 @@ async def project_snapshot(project_id: str) -> dict[str, Any]:
             "name": project.get("name", project_id),
             "repo_root": project.get("repo_root", ""),
             "worktrees_root": project.get("worktrees_root", ""),
+            "base_branch": project.get("base_branch", "main"),
         },
         "goal": goal,
         "milestone": milestone,

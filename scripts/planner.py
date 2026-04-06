@@ -55,7 +55,7 @@ def build_planner_prompt(db: PaddockDB, project: dict) -> str:
     milestone = db.get_active_milestone(project["id"])
     phase = db.get_active_phase(project["id"])
 
-    completed = db.list_objectives(project["id"], status=["done"])
+    completed = db.list_objectives(project["id"], status=["done", "merged"])
     active = db.list_objectives(project["id"], status=["active"])
     failed = db.list_objectives(project["id"], status=["failed"])
 

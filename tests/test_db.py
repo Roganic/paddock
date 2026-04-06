@@ -29,14 +29,17 @@ class TestPaddockDB(unittest.TestCase):
             "name": "Test Project",
             "repo_root": "../test",
             "worktrees_root": "../test-wt",
+            "base_branch": "trunk",
         })
         proj = self.db.get_project("test-proj")
         self.assertIsNotNone(proj)
         self.assertEqual(proj["name"], "Test Project")
+        self.assertEqual(proj["base_branch"], "trunk")
 
-        self.db.upsert_project({"id": "test-proj", "name": "Updated", "repo_root": "../test", "worktrees_root": "../test-wt"})
+        self.db.upsert_project({"id": "test-proj", "name": "Updated", "repo_root": "../test", "worktrees_root": "../test-wt", "base_branch": "main"})
         proj = self.db.get_project("test-proj")
         self.assertEqual(proj["name"], "Updated")
+        self.assertEqual(proj["base_branch"], "main")
 
         active = self.db.list_active_projects()
         self.assertEqual(len(active), 1)
@@ -154,6 +157,69 @@ class TestPaddockDB(unittest.TestCase):
         latest = self.db.get_latest_planner_run("p1")
         self.assertIsNotNone(latest)
         self.assertEqual(latest["status"], "running")
+
+    def test_initialize_migrates_existing_schema(self) -> None:
+        legacy_path = Path(tempfile.mktemp(suffix=".db"))
+        try:
+            import sqlite3
+
+            conn = sqlite3.connect(legacy_path)
+            conn.executescript("""
+                CREATE TABLE projects (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    repo_root TEXT NOT NULL,
+                    worktrees_root TEXT NOT NULL,
+                    integrator_only_patterns TEXT,
+                    max_parallel_sessions INTEGER DEFAULT 2,
+                    session_defaults TEXT,
+                    enabled INTEGER DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE objectives (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    phase_id TEXT,
+                    worker_id TEXT,
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    acceptance_criteria TEXT NOT NULL,
+                    path_scope TEXT,
+                    depends_on TEXT,
+                    context_refs TEXT,
+                    status TEXT DEFAULT 'todo',
+                    priority INTEGER DEFAULT 0,
+                    session_budget TEXT,
+                    outcome_summary TEXT,
+                    branch TEXT,
+                    worktree TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+            """)
+            conn.commit()
+            conn.close()
+
+            migrated = PaddockDB(legacy_path)
+            migrated.initialize()
+
+            check = sqlite3.connect(legacy_path)
+            project_cols = {row[1] for row in check.execute("PRAGMA table_info(projects)")}
+            objective_cols = {row[1] for row in check.execute("PRAGMA table_info(objectives)")}
+            phase_checks_exists = check.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='phase_checks'"
+            ).fetchone()
+            check.close()
+
+            self.assertIn("base_branch", project_cols)
+            self.assertIn("retry_count", objective_cols)
+            self.assertIn("human_prompt", objective_cols)
+            self.assertIn("review_feedback", objective_cols)
+            self.assertIsNotNone(phase_checks_exists)
+        finally:
+            if legacy_path.exists():
+                legacy_path.unlink()
 
 
 if __name__ == "__main__":
