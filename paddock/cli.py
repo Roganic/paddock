@@ -89,6 +89,7 @@ def init(
                 "name: My Project\n"
                 "repo_root: ../my-project\n"
                 "worktrees_root: ../my-project-wt\n"
+                "base_branch: main\n"
             )
         created.append("projects/example.yaml")
 
@@ -175,6 +176,7 @@ def project_add(
         f"name: {project_name}\n"
         f"repo_root: {rel_repo}\n"
         f"worktrees_root: {rel_wt}\n"
+        "base_branch: main\n"
     )
 
     # Register in database

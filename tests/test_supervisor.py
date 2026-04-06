@@ -88,7 +88,7 @@ class TestSupervisorLogic(unittest.TestCase):
 
         db = MockDB()
         db.objectives = [
-            {"id": "obj-1", "project_id": "p1", "status": "done", "depends_on": "[]"},
+            {"id": "obj-1", "project_id": "p1", "status": "merged", "depends_on": "[]"},
             {"id": "obj-2", "project_id": "p1", "status": "todo", "depends_on": json.dumps(["obj-1"])},
             {"id": "obj-3", "project_id": "p1", "status": "todo", "depends_on": json.dumps(["obj-1", "obj-2"])},
         ]
@@ -97,6 +97,31 @@ class TestSupervisorLogic(unittest.TestCase):
         self.assertIn("obj-2", unlocked)
         self.assertNotIn("obj-3", unlocked)
         self.assertEqual(db.get_objective("obj-2")["status"], "ready")
+
+    def test_unlock_requires_merged_dependency(self) -> None:
+        from scripts.supervisor_v2 import unlock_ready_objectives
+
+        db = MockDB()
+        db.objectives = [
+            {"id": "obj-1", "project_id": "p1", "status": "done", "depends_on": "[]"},
+            {"id": "obj-2", "project_id": "p1", "status": "todo", "depends_on": json.dumps(["obj-1"])},
+        ]
+
+        unlocked = unlock_ready_objectives(db, {"id": "p1"})
+        self.assertEqual(unlocked, [])
+        self.assertEqual(db.get_objective("obj-2")["status"], "todo")
+
+    def test_auto_review_rejects_out_of_scope_files(self) -> None:
+        from scripts.supervisor_v2 import _auto_review_checkpoint
+
+        status, note = _auto_review_checkpoint(
+            ["src/app.py", "tests/test_app.py"],
+            ["src/**"],
+            [],
+        )
+
+        self.assertEqual(status, "rejected")
+        self.assertIn("out of scope", note.lower())
 
     def test_planner_needed(self) -> None:
         from scripts.supervisor_v2 import planner_needed

@@ -15,7 +15,7 @@ from typing import Any, Generator
 
 from .config import DB_PATH
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def _now() -> str:
@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS projects (
     name TEXT NOT NULL,
     repo_root TEXT NOT NULL,
     worktrees_root TEXT NOT NULL,
+    base_branch TEXT DEFAULT 'main',
     integrator_only_patterns TEXT,  -- JSON array
     max_parallel_sessions INTEGER DEFAULT 2,
     session_defaults TEXT,          -- JSON: {scope_level, max_commits_per_session, max_minutes_per_session}
@@ -140,6 +141,9 @@ CREATE TABLE IF NOT EXISTS objectives (
     priority INTEGER DEFAULT 0,
     session_budget TEXT,                -- JSON: {max_commits, max_minutes}
     outcome_summary TEXT,
+    retry_count INTEGER DEFAULT 0,
+    human_prompt TEXT,
+    review_feedback TEXT,
     branch TEXT,
     worktree TEXT,
     created_at TEXT NOT NULL,
@@ -201,6 +205,22 @@ CREATE TABLE IF NOT EXISTS planner_runs (
     error_message TEXT
 );
 
+-- Phase checks
+CREATE TABLE IF NOT EXISTS phase_checks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    phase_id TEXT NOT NULL REFERENCES phases(id),
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    description TEXT NOT NULL,
+    check_type TEXT NOT NULL DEFAULT 'shell',
+    check_command TEXT NOT NULL,
+    expected TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',  -- pending | passed | failed
+    last_run TEXT,
+    last_output TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 -- Loop stages (kept for admin UI compatibility)
 CREATE TABLE IF NOT EXISTS loop_stages (
     id TEXT PRIMARY KEY,
@@ -253,6 +273,7 @@ CREATE INDEX IF NOT EXISTS idx_loop_stages_order ON loop_stages(sort_order);
 CREATE INDEX IF NOT EXISTS idx_goals_project ON goals(project_id);
 CREATE INDEX IF NOT EXISTS idx_milestones_project ON milestones(project_id);
 CREATE INDEX IF NOT EXISTS idx_phases_project ON phases(project_id);
+CREATE INDEX IF NOT EXISTS idx_phase_checks_phase_project ON phase_checks(phase_id, project_id);
 """
 
 
@@ -272,7 +293,26 @@ class PaddockDB:
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA_SQL)
+            self._migrate_schema(conn)
             conn.commit()
+
+    def _migrate_schema(self, conn: sqlite3.Connection) -> None:
+        """Apply additive schema migrations for existing workspaces."""
+        self._ensure_column(conn, "projects", "base_branch", "TEXT DEFAULT 'main'")
+        self._ensure_column(conn, "objectives", "retry_count", "INTEGER DEFAULT 0")
+        self._ensure_column(conn, "objectives", "human_prompt", "TEXT")
+        self._ensure_column(conn, "objectives", "review_feedback", "TEXT")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_phase_checks_phase_project ON phase_checks(phase_id, project_id)"
+        )
+
+    def _ensure_column(self, conn: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
+        existing = {
+            row["name"]
+            for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
 
     @contextmanager
     def _connect(self) -> Generator[sqlite3.Connection, None, None]:
@@ -301,18 +341,20 @@ class PaddockDB:
         with self._connect() as conn:
             conn.execute("""
                 INSERT INTO projects (id, name, repo_root, worktrees_root,
-                    integrator_only_patterns, max_parallel_sessions, session_defaults,
-                    enabled, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    base_branch, integrator_only_patterns, max_parallel_sessions,
+                    session_defaults, enabled, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     name=excluded.name, repo_root=excluded.repo_root,
                     worktrees_root=excluded.worktrees_root,
+                    base_branch=excluded.base_branch,
                     integrator_only_patterns=excluded.integrator_only_patterns,
                     max_parallel_sessions=excluded.max_parallel_sessions,
                     session_defaults=excluded.session_defaults,
                     enabled=excluded.enabled, updated_at=excluded.updated_at
             """, (
                 p["id"], p["name"], p["repo_root"], p["worktrees_root"],
+                p.get("base_branch", "main"),
                 _json_dumps(_json_loads(p.get("integrator_only_patterns")) if isinstance(p.get("integrator_only_patterns"), str) else p.get("integrator_only_patterns")),
                 p.get("max_parallel_sessions", 2),
                 _json_dumps(_json_loads(p.get("session_defaults")) if isinstance(p.get("session_defaults"), str) else p.get("session_defaults")),
@@ -634,9 +676,10 @@ class PaddockDB:
             conn.execute("""
                 INSERT INTO objectives (id, project_id, phase_id, worker_id,
                     title, description, acceptance_criteria, path_scope, depends_on,
-                    context_refs, status, priority, session_budget, branch, worktree,
+                    context_refs, status, priority, session_budget, outcome_summary,
+                    retry_count, human_prompt, review_feedback, branch, worktree,
                     created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 o["id"], o["project_id"], o.get("phase_id"), o.get("worker_id"),
                 o["title"], o["description"],
@@ -647,6 +690,10 @@ class PaddockDB:
                 o.get("status", "todo"),
                 o.get("priority", 0),
                 _json_dumps(o.get("session_budget")),
+                o.get("outcome_summary"),
+                o.get("retry_count", 0),
+                o.get("human_prompt"),
+                o.get("review_feedback"),
                 o.get("branch"), o.get("worktree"),
                 now, now,
             ))
