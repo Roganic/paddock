@@ -21,7 +21,7 @@ type Objective = {
   path_scope?: string[];
   depends_on?: string[];
   context_refs?: string[];
-  status: "todo" | "ready" | "active" | "needs_review" | "done" | "failed" | "paused";
+  status: "todo" | "ready" | "active" | "needs_review" | "done" | "failed" | "paused" | "merged";
   priority?: number;
   session_budget?: FlowConfig;
   outcome_summary?: string;
@@ -163,7 +163,7 @@ const DISPLAY_TIME_ZONE = "Asia/Shanghai";
 
 type Tab = "overview" | "objectives" | "sessions" | "agents" | "goals";
 
-const OBJ_STATUS_ORDER: Objective["status"][] = ["todo", "ready", "active", "needs_review", "done", "failed", "paused"];
+const OBJ_STATUS_ORDER: Objective["status"][] = ["todo", "ready", "active", "needs_review", "done", "failed", "paused", "merged"];
 
 const STATUS_LABELS: Record<string, string> = {
   todo: "待规划",
